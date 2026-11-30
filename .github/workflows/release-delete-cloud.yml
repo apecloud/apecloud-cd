@@ -196,7 +196,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    needs: [ get-version, delete-aliyun-image ]
+    needs: [ get-version, delete-aliyun-image, delete-dockerhub-image ]
     if: ${{ needs.get-version.outputs.delete-version != '' }}
     steps:
       - name: Checkout apecloud-cd
@@ -216,7 +216,7 @@ jobs:
   update-charts-index:
     if: ${{ always() && needs.get-version.outputs.delete-version != '' }}
     uses: ./.github/workflows/trigger-workflow.yml
-    needs: [ get-version, delete-dockerhub-image, delete-github-helm-chart ]
+    needs: [ get-version, delete-github-helm-chart ]
     strategy:
       fail-fast: false
       matrix:
