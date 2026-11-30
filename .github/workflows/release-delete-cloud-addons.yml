@@ -1,0 +1,97 @@
+name: Delete Addon Chart Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      BRANCH_NAME:
+        description: "The branch of apecloud repo to read deploy-manifests.yaml from"
+        type: string
+        required: true
+        default: 'main'
+      VERSION:
+        description: "The cloud version(s) to delete, e.g. v2.4.0-alpha.164 or v2.4.0-alpha.164|v2.4.0-alpha.163"
+        type: string
+        required: true
+        default: ''
+      APECD_REF:
+        description: "The ref of apecloud-cd"
+        type: string
+        required: false
+        default: 'main'
+
+run-name: "delete addon chart images:${{ inputs.BRANCH_NAME }}:${{ inputs.VERSION }}"
+
+env:
+  GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+  DOCKER_USER: ${{ secrets.DOCKER_REGISTRY_USER }}
+  DOCKER_PASSWORD: ${{ secrets.DOCKER_REGISTRY_PASSWORD }}
+  ALIYUN_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+  ALIYUN_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+
+jobs:
+  delete-dockerhub-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout apecloud-cd
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ inputs.APECD_REF || 'main' }}
+
+      - name: Get addon chart images
+        run: |
+          : > addon-chart-images.txt
+          gh api "repos/apecloud/apecloud/contents/manifests/deploy-manifests.yaml?ref=${{ inputs.BRANCH_NAME }}" \
+              -H "Accept: application/vnd.github.raw" \
+              | grep -oE 'apecloud/apecloud-addon-charts:[A-Za-z0-9._+-]+' \
+              | sort -u > addon-chart-images.txt || true
+          echo "addon chart images: $(wc -l < addon-chart-images.txt)"
+          cat addon-chart-images.txt
+
+      - name: Delete DockerHub images
+        run: |
+          DOCKER_USER="${{ env.DOCKER_USER }}"
+          DOCKER_PASSWORD="${{ env.DOCKER_PASSWORD }}"
+          set -e
+          bash .github/utils/utils.sh \
+              --type 52 \
+              --user "${DOCKER_USER}" \
+              --password "${DOCKER_PASSWORD}" \
+              --images-list "${{ github.workspace }}/addon-chart-images.txt" \
+              --tag-name "${{ inputs.VERSION }}"
+
+  delete-aliyun-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout apecloud-cd
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          path: apecloud-cd
+          ref: ${{ inputs.APECD_REF || 'main' }}
+
+      - name: Get addon chart images
+        run: |
+          : > addon-chart-images.txt
+          gh api "repos/apecloud/apecloud/contents/manifests/deploy-manifests.yaml?ref=${{ inputs.BRANCH_NAME }}" \
+              -H "Accept: application/vnd.github.raw" \
+              | grep -oE 'apecloud/apecloud-addon-charts:[A-Za-z0-9._+-]+' \
+              | sort -u > addon-chart-images.txt || true
+          echo "addon chart images: $(wc -l < addon-chart-images.txt)"
+          cat addon-chart-images.txt
+
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt install skopeo
+
+      - name: Delete Aliyun images
+        run: |
+          ALIYUN_USER="${{ env.ALIYUN_USER }}"
+          ALIYUN_PASSWORD="${{ env.ALIYUN_PASSWORD }}"
+          bash ${{ github.workspace }}/apecloud-cd/.github/utils/utils.sh \
+              --type 53 \
+              --user "${ALIYUN_USER}" \
+              --password "${ALIYUN_PASSWORD}" \
+              --images-list "${{ github.workspace }}/addon-chart-images.txt" \
+              --tag-name "${{ inputs.VERSION }}"
