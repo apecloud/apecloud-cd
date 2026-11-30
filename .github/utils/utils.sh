@@ -608,6 +608,10 @@ delete_docker_images_cloud() {
 
     local -a versions
     IFS='|' read -r -a versions <<< "$TAG_NAME"
+    if [[ ${#versions[@]} -eq 0 ]]; then
+        echo "no versions to delete"
+        return 0
+    fi
 
     local fail_count=0
     local total_count=0
@@ -814,6 +818,10 @@ delete_aliyun_images_generic_cloud() {
 
     local -a versions
     IFS='|' read -r -a versions <<< "$TAG_NAME"
+    if [[ ${#versions[@]} -eq 0 ]]; then
+        echo "no versions to delete"
+        return 0
+    fi
 
     local fail_count=0
     local total_count=0

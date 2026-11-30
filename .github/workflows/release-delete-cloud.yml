@@ -53,29 +53,10 @@ jobs:
           echo delete_version="$DELETE_VERSION" >> $GITHUB_OUTPUT
           echo delete_version_first="$DELETE_VERSION_FIRST" >> $GITHUB_OUTPUT
 
-  delete-release:
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    needs: [ get-version ]
-    steps:
-      - name: Checkout apecloud-cd
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud-cd
-          ref: ${{ inputs.APECD_REF || 'main' }}
-          
-      - name: Delete Cloud releases
-        run: |
-          bash .github/utils/utils.sh \
-              --type 8 \
-              --github-repo "apecloud/apecloud" \
-              --tag-name "${{ needs.get-version.outputs.delete-version }}" \
-              --github-token "${{ env.GH_TOKEN }}"
-
   delete-github-helm-chart:
     runs-on: ubuntu-latest
     needs: [ get-version ]
+    if: ${{ needs.get-version.outputs.delete-version != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +92,7 @@ jobs:
   delete-jihulab-helm-chart:
     runs-on: ubuntu-latest
     needs: [ get-version ]
+    if: ${{ needs.get-version.outputs.delete-version != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,6 +116,7 @@ jobs:
   delete-dockerhub-image:
     runs-on: ubuntu-latest
     needs: [ get-version ]
+    if: ${{ needs.get-version.outputs.delete-version != '' }}
     steps:
       - name: Checkout apecloud-cd
         uses: actions/checkout@v4
@@ -170,6 +153,7 @@ jobs:
   delete-aliyun-image:
     runs-on: ubuntu-latest
     needs: get-version
+    if: ${{ needs.get-version.outputs.delete-version != '' }}
     steps:
       - name: Checkout apecloud-cd
         uses: actions/checkout@v4
@@ -208,10 +192,31 @@ jobs:
               --images-list "${{ github.workspace }}/addon-chart-images.txt" \
               --tag-name "${DELETE_VERSIONS}"
 
+  delete-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    needs: [ get-version, delete-aliyun-image ]
+    if: ${{ needs.get-version.outputs.delete-version != '' }}
+    steps:
+      - name: Checkout apecloud-cd
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ inputs.APECD_REF || 'main' }}
+
+      - name: Delete Cloud releases
+        run: |
+          bash .github/utils/utils.sh \
+              --type 8 \
+              --github-repo "apecloud/apecloud" \
+              --tag-name "${{ needs.get-version.outputs.delete-version }}" \
+              --github-token "${{ env.GH_TOKEN }}"
+
   update-charts-index:
-    if: ${{ always() }}
+    if: ${{ always() && needs.get-version.outputs.delete-version != '' }}
     uses: ./.github/workflows/trigger-workflow.yml
-    needs: [ get-version, delete-github-helm-chart ]
+    needs: [ get-version, delete-dockerhub-image, delete-github-helm-chart ]
     strategy:
       fail-fast: false
       matrix:

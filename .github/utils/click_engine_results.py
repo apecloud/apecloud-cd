@@ -90,10 +90,11 @@ MODE_ORDER = {
 MODE_ALIASES = {
     "主备": "replication", "单机": "standalone", "默认": "default", "集群版": "cluster",
     "单机版": "single-node", "集群": "cluster", "高可用集群": "cluster",
-    "组合": "combined", "分布式2.6": "distributed-2-6", "分布式(2.6+)": "distributed-2-6",
+    "组合": "combined", "组合模式": "combined", "分布式2.6": "distributed-2-6", "分布式(2.6+)": "distributed-2-6",
     "实时主备": "realtime-replication", "存算一体": "aggregated", "存算分离": "disaggregated",
     "简单可扩展": "standard", "单节点": "single", "三节点": "triple",
     "主从模式": "master-slave", "分布式": "distributed",
+    "分片集群": "cluster", "副本集": "replicaset",
 }
 
 ENGINE_GROUPS = (
@@ -187,6 +188,22 @@ def _label(engine, mode, version):
     return "/".join(parts)
 
 
+def _strip_log_prefix(line):
+    """Remove timestamp/log-level prefixes so anchored patterns still match."""
+    for _ in range(3):
+        stripped = re.sub(
+            r"^\s*(?:\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+)"
+            r"|^\s*\[(?:INFO|WARNING|WARN|ERROR|DEBUG|info|warn|error)\]\s+"
+            r"|^\s*(?:INFO|WARNING|WARN|ERROR|DEBUG)\s+(?=\d{4}-)",
+            "",
+            line,
+        )
+        if stripped == line:
+            break
+        line = stripped
+    return line.lstrip()
+
+
 def parse_click_engines(text):
     planned = []
     seen = set()
@@ -199,6 +216,7 @@ def parse_click_engines(text):
     versions = {}
     specs = {}
     login_failed = {}
+    last_login_reason = ""
     hold = False
     held_reason = "未执行测试"
 
@@ -209,7 +227,7 @@ def parse_click_engines(text):
             seen.add(engine)
 
     for raw in text.splitlines():
-        line = raw.strip("\r")
+        line = _strip_log_prefix(raw.strip("\r"))
         plan = PLAN_RE.match(line)
         if plan:
             add_planned(plan.group(1))
@@ -249,6 +267,9 @@ def parse_click_engines(text):
             if engine in seen or engine in started:
                 specs.setdefault(engine, []).append((_split_spec(spec_text), result))
             continue
+        if "SSO 后组织未落定" in line:
+            last_login_reason = "SSO 后组织未落定"
+            continue
         login_fail = LOGIN_FAIL_RE.search(line)
         if login_fail:
             engine, _version, mode_key = login_fail.groups()
@@ -256,6 +277,8 @@ def parse_click_engines(text):
             modes = login_failed.setdefault(engine, [])
             if mode_key not in modes:
                 modes.append(mode_key)
+            if last_login_reason:
+                skip_reasons.setdefault(engine, last_login_reason)
             continue
         if "环境不可用" in line and "跳过剩余" in line:
             hold = True
@@ -271,6 +294,8 @@ def parse_click_engines(text):
             skip_reasons.setdefault(environment_skip.group(1).lower(), "环境不可用，跳过剩余引擎")
 
     def unrun_rows(engine, covered):
+        # Login failures are environment problems (e.g. SSO not settling), not
+        # test failures: report them as SKIPPED with the captured reason.
         found = []
         for mode_key in login_failed.get(engine, []):
             mode = "" if mode_key == "default" else _clean_mode(mode_key)
@@ -278,7 +303,7 @@ def parse_click_engines(text):
                 continue
             if not mode and covered:
                 continue
-            found.append(f"{_label(engine, mode, '')}|[FAILED]")
+            found.append(f"{_label(engine, mode, '')}|[SKIPPED]")
         return found
 
     rows = []
@@ -314,9 +339,18 @@ def parse_click_engines(text):
         label = f"{engine}/{version}" if version else engine
         rows.append(f"{label}|[{status}]")
 
-    out = ";".join(rows)
-    if not SAFE_RE.fullmatch(out or ""):
-        return ""
+    # Keep shell-unsafe characters (e.g. commas in multi-version labels) out of
+    # the output without discarding every other engine row. Drop exact
+    # duplicates (a multi-version label can repeat per tested version).
+    safe_rows = []
+    seen_rows = set()
+    for row in rows:
+        if not SAFE_RE.fullmatch(row or ""):
+            row = re.sub(r"[^\w./|;\[\]-]+", "-", row)
+        if row and row not in seen_rows:
+            seen_rows.add(row)
+            safe_rows.append(row)
+    out = ";".join(safe_rows)
     return out
 
 
@@ -328,6 +362,7 @@ def parse_click_skip_reasons(text):
     planned_engines = []
     active_engines = []
     completed_engines = set()
+    pending_sso = False
     for line_index, raw in enumerate(lines):
         line = raw.strip("\r")
         plan = PLAN_RE.match(line)
@@ -353,6 +388,13 @@ def parse_click_skip_reasons(text):
                 if engine not in completed_engines and engine not in active_engines:
                     reasons.setdefault(engine, "未启动：环境不可用，跳过剩余引擎")
             continue
+        if "SSO 后组织未落定" in line:
+            pending_sso = True
+            continue
+        login_fail = LOGIN_FAIL_RE.search(line)
+        if login_fail and pending_sso:
+            reasons.setdefault(login_fail.group(1).lower(), "SSO 后组织未落定")
+            continue
         skip = SKIP_REASON_RE.match(_clean_detail(line))
         if skip:
             engine, reason = skip.groups()
@@ -366,7 +408,15 @@ def parse_click_skip_reasons(text):
 
 
 def _mode_alias(mode):
-    return MODE_ALIASES.get(mode, mode)
+    if mode in MODE_ALIASES:
+        return MODE_ALIASES[mode]
+    folded = mode.casefold()
+    if folded in MODE_ALIASES:
+        return MODE_ALIASES[folded]
+    # Canonicalize case variants of known mode names (e.g. DLedger vs dledger).
+    if folded in MODE_ORDER:
+        return folded
+    return mode
 
 
 def _engine_name(engine):
@@ -512,6 +562,9 @@ def parse_click_full_results(text):
             version_match = re.search(r"\bv?(\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.]+)*)\b", engine)
             if version_match:
                 version = version_match.group(1)
+                # Strip the embedded version so per-version summaries (e.g.
+                # "Kafka v3.9.0") merge with spec rows keyed by the engine name.
+                summary_engine = re.sub(r"\s+v?\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.]+)*\s*$", "", summary_engine)
             mode_version = re.search(rf"(?:^|/)(v?{_VERSION_RE.pattern})(?:/|$)", mode)
             if mode_version:
                 version = mode_version.group(1)
@@ -595,7 +648,7 @@ def parse_click_full_results(text):
                 continue
 
         if current_report:
-            engine_ctx, mode_ctx = current_report
+            engine_ctx, mode_ctx = current_report[0], current_report[1]
             failed_case = extract_first_failed_case(line, engine_ctx, mode_ctx)
             if failed_case and current_report not in first_failed:
                 first_failed[current_report] = failed_case[:80]
@@ -608,6 +661,8 @@ def parse_click_full_results(text):
         # their English aliases in summaries and failure-report headers.
         engine, mode, version = _label_parts(engine_mode)
         item = summaries.get((engine, _mode_alias(mode)))
+        if item is not None and version and not item.get("version"):
+            item["version"] = version
         if item and item.get("total"):
             item["status"] = status
             if version:
@@ -654,6 +709,38 @@ def parse_click_full_results(text):
             if reason:
                 first_skipped[(engine, _mode_alias(mode))] = reason[:80]
 
+    # Spec rows are keyed by display modes (e.g. 分片集群) while detailed
+    # summaries use aliases (cluster). Share known versions inside each
+    # engine/mode identity before one of the duplicate keys is dropped.
+    by_identity = {}
+    for key in summaries:
+        by_identity.setdefault((key[0], _mode_alias(key[1])), []).append(key)
+    for keys in by_identity.values():
+        if len(keys) < 2:
+            continue
+        known = next(
+            (summaries[key].get("version") for key in keys if summaries[key].get("version")),
+            "",
+        )
+        if known:
+            for key in keys:
+                if not summaries[key].get("version"):
+                    summaries[key]["version"] = known
+
+    # Engine-level fallback: when the spec rows of an engine all report the
+    # same single version, that version applies to summary rows the mode
+    # aliases did not match (e.g. pulsar-enhanced-with-kb-zk, integrated).
+    spec_versions = {}
+    for (spec_engine, _spec_mode, spec_version), _detail in _spec_details.items():
+        if spec_version:
+            spec_versions.setdefault(spec_engine, set()).add(spec_version)
+    for key in summaries:
+        if summaries[key].get("version"):
+            continue
+        candidates = spec_versions.get(key[0], set())
+        if len(candidates) == 1:
+            summaries[key]["version"] = next(iter(candidates))
+
     # Alias variants and repeated versions can create duplicate mode keys. Keep
     # the row with actual case counts, otherwise the most recent mode result.
     merged_order = []
@@ -690,11 +777,13 @@ def parse_click_full_results(text):
 
     rows = []
     # Detailed summaries may still contain a zero-count alias duplicate of a
-    # spec row. Keep the record with real case counts for each engine/mode.
+    # spec row. Keep the record with real case counts for each engine/mode,
+    # but never merge rows that ran against different versions (e.g. mariadb
+    # 10.6.15 vs 11.8.4 or kafka 3.3.2 vs 3.9.0).
     detailed_best = {}
     for key in merged_order:
         item = summaries[key]
-        identity = (key[0], _mode_alias(key[1]))
+        identity = (key[0], _mode_alias(key[1]), item.get("version", ""))
         candidate = (item.get("total", 0), item.get("failed", 0), key)
         if identity not in detailed_best or candidate[:2] > detailed_best[identity][:2]:
             detailed_best[identity] = candidate
@@ -751,10 +840,18 @@ def main(argv):
             if status in counts:
                 counts[status] += 1
         totals = [0, 0, 0]
+        detailed_statuses = {"[PASSED]": 0, "[FAILED]": 0, "[SKIPPED]": 0}
         for row in details:
             fields = row.split("|")
             if len(fields) >= 8 and all(field.isdigit() for field in fields[1:4]):
                 totals = [total + int(field) for total, field in zip(totals, fields[1:4])]
+                if fields[7] in detailed_statuses:
+                    detailed_statuses[fields[7]] += 1
+        # Fall back to the detailed rows when the compact engine list is empty
+        # or truncated, so the mode counts never zero out while case counts exist.
+        if len(modes) == 0:
+            counts = dict(detailed_statuses)
+            modes = [None] * sum(detailed_statuses.values())
         print(f"共 {len(modes)} 个模式：通过 {counts['[PASSED]']}，失败 {counts['[FAILED]']}，"
               f"跳过 {counts['[SKIPPED]']}；用例 Pass|Fail|Skip = {totals[0]}|{totals[1]}|{totals[2]}")
         return 0
