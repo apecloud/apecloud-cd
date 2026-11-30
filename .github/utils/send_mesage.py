@@ -1749,8 +1749,21 @@ def _click_mode_key(mode):
     return (_CLICK_MODE_ORDER.get(normalized, len(_CLICK_MODE_ORDER)), _click_natural_key(mode))
 
 
+_CLICK_STATUS_PRIORITY = {"[PASSED]": 0, "[SKIPPED]": 1, "[FAILED]": 2}
+_CLICK_STATUS_LABEL = {"[PASSED]": "Passed", "[SKIPPED]": "Skipped", "[FAILED]": "Failed"}
+
+
+def _click_row_status(fields):
+    """Status lives in the last field for detailed rows and field[1] for compact ones."""
+    for candidate in (fields[7] if len(fields) > 7 else "", fields[1] if len(fields) > 1 else ""):
+        if candidate in _CLICK_STATUS_PRIORITY:
+            return candidate
+    return ""
+
+
 def _click_row_sort_key(fields):
     return (
+        _CLICK_STATUS_PRIORITY.get(_click_row_status(fields), 3),
         _click_natural_key(fields[0]),
         _click_mode_key(fields[5]),
         _click_natural_key(fields[4]),
@@ -1759,26 +1772,52 @@ def _click_row_sort_key(fields):
 
 
 def send_installer_full_message(url_v, result_v, title_v):
-    """Send every Click result row, paginating only when Feishu requires it."""
+    """Send every Click result row, split into Passed / Skipped / Failed cards."""
     print("send full installer message")
     parsed_rows = []
     for raw in result_v.split("##"):
         fields = raw.split("|")
         if len(fields) < 2:
             continue
-        # Compact rows still work if detailed pod logs are unavailable.
-        if len(fields) < 8:
-            label, status = fields[0], fields[1]
+        # Compact click rows still work if detailed pod logs are unavailable.
+        # Accepted shapes: engine|[STATUS] (legacy) or engine|label|[STATUS]
+        # where label is engine/mode/version. Installer summary rows such as
+        # installer-test-vke|vke|installer-v2.3.90|[PASSED] end with a version,
+        # not a bracketed status, so they keep the detailed-row path.
+        tail = fields[-1].strip()
+        # Compact click rows have at most 3 pipe-separated fields; installer
+        # summary rows (installer-test-vke|vke|installer-v2.3.90|[PASSED]) have
+        # 4 and keep the detailed-row path.
+        is_compact = tail in _CLICK_STATUS_PRIORITY and len(fields) <= 3
+        if is_compact:
+            status = fields[-1].strip()
+            label = fields[-2].strip() if len(fields) >= 3 else fields[0]
             engine, mode, version = _split_test_version(label)
             fail_count = 1 if "[FAILED]" in status else 0
             passed = 1 if status == "[PASSED]" else 0
             skipped = 1 if status == "[SKIPPED]" else 0
             case_cell = "UI点击/删除操作失败 (详见报告)" if fail_count else "-"
-            fields = [engine, passed, fail_count, skipped, version, mode, case_cell, status, ""]
+            fields = [engine, str(passed), str(fail_count), str(skipped), version, mode, case_cell, status, ""]
         fields.extend([""] * (9 - len(fields)))
         parsed_rows.append(fields)
     parsed_rows.sort(key=_click_row_sort_key)
-    _send_grouped_full_rows(url_v, parsed_rows, title_v)
+
+    # Push Passed first, then Skipped, then Failed; unrecognized rows (e.g.
+    # installer summary lines) keep their original order in a final card.
+    partitions = {"[PASSED]": [], "[SKIPPED]": [], "[FAILED]": [], "": []}
+    for fields in parsed_rows:
+        status = fields[7] if fields[7] in _CLICK_STATUS_PRIORITY else ""
+        partitions.setdefault(status, []).append(fields)
+    active = [s for s in ("[PASSED]", "[SKIPPED]", "[FAILED]", "") if partitions.get(s)]
+    for status in active:
+        rows = partitions.get(status) or []
+        if not rows:
+            continue
+        # Add the status suffix only when rows are actually mixed; a homogeneous
+        # card (the common case now that the workflow pre-partitions) keeps the
+        # original title unchanged.
+        suffix = f" {_CLICK_STATUS_LABEL[status]}" if len(active) > 1 and status in _CLICK_STATUS_LABEL else ""
+        _send_grouped_full_rows(url_v, rows, f"{title_v}{suffix}")
 
 
 def _send_grouped_full_rows(url_v, rows, title_v):
@@ -1844,7 +1883,7 @@ def _full_click_row(fields):
     case_cell = fields[6] if fields[6] != "-" and fields[6] != "UI点击/基准测试/一致性失败 (详见报告)" else ""
     if len(case_cell) > 45:
         case_cell = case_cell[:42] + "..."
-    if not case_cell and int(fields[2] or 0) > 0:
+    if not case_cell and fields[2].isdigit() and int(fields[2]) > 0:
         case_cell = "UI点击失败/基准测试异常 (详见报告)"
     return {
         "tag": "column_set",

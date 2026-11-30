@@ -776,13 +776,19 @@ jobs:
 
           send_text_message() {
               local summary="$1"
-              python3 - "${WEBHOOK_URL}" "${CLICK_RUN_ID}" "${summary}" <<'PY'
+              local failed_engines="$2"
+              local skipped_engines="$3"
+              python3 - "${WEBHOOK_URL}" "${CLICK_RUN_ID}" "${summary}" "${failed_engines}" "${skipped_engines}" <<'PY'
           import json
           import sys
           import urllib.request
 
-          url, run_id, summary = sys.argv[1:]
+          url, run_id, summary, failed_engines, skipped_engines = sys.argv[1:]
           text = f"Web Click Tests 创建,删除 测试结果\n运行: {run_id}\n{summary}"
+          if failed_engines:
+              text += f"\n失败引擎: {failed_engines}"
+          if skipped_engines:
+              text += f"\n跳过引擎: {skipped_engines}"
           body = json.dumps({"msg_type": "text", "content": {"text": text}}, ensure_ascii=False).encode()
           request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
           with urllib.request.urlopen(request, timeout=30) as response:
@@ -797,14 +803,58 @@ jobs:
 
           CLICK_JOB_URL=""
           CLICK_SUMMARY=""
+          RETRY_ENGINES=""
           if [[ "${CLICK_RESULT}" != "[SKIPPED]" && "${{ needs.click-result.result }}" != "skipped" ]]; then
               CLICK_JOB_URL="$(TEST_RESULT=click-result bash .github/utils/utils.sh --type 44 \
                   --github-repo "${{ github.repository }}" \
                   --github-token "${{ env.GH_TOKEN }}" \
                   --run-id "$GITHUB_RUN_ID" | tail -n 1)"
               CLICK_SUMMARY="$(python3 .github/utils/click_engine_results.py --summary "${CLICK_ENGINES}" "${CLICK_FULL_ROWS//##/$'\n'}")"
+              # Engines that failed or were skipped, for easy reproduction via
+              # the TEST_ENGINES input of a follow-up run.
+              RETRY_ENGINES="$(python3 - "${CLICK_FULL_ROWS//##/$'\n'}" "${CLICK_ENGINES}" <<'PY'
+          import sys
+
+          def clean(engine):
+              # Detailed rows can carry display-name artifacts like
+              # "inforsuite redis"; TEST_ENGINES expects the engine id only.
+              return engine.split()[0] if " " in engine else engine
+
+          failed = []
+          skipped = []
+          for line in sys.argv[1].splitlines():
+              fields = line.split("|")
+              if len(fields) >= 8:
+                  engine = clean(fields[0])
+                  if fields[7] == "[FAILED]":
+                      failed.append(engine)
+                  elif fields[7] == "[SKIPPED]":
+                      skipped.append(engine)
+          if not failed and not skipped:
+              for label in sys.argv[2].split(";"):
+                  if not label:
+                      continue
+                  status = label.rsplit("|", 1)[-1]
+                  engine = clean(label.rsplit("|", 1)[0].split("/")[0])
+                  if status == "[FAILED]":
+                      failed.append(engine)
+                  elif status == "[SKIPPED]":
+                      skipped.append(engine)
+
+          def dedupe(items):
+              seen = set()
+              return ",".join(e for e in items if e and not (e in seen or seen.add(e)))
+
+          print(f"{dedupe(failed)}\t{dedupe(skipped)}")
+          PY
+          )"
+          FAILED_ENGINES="${RETRY_ENGINES%%$'\t'*}"
+          SKIPPED_ENGINES="${RETRY_ENGINES#*$'\t'}"
+          [[ "${SKIPPED_ENGINES}" == "${FAILED_ENGINES}" ]] && SKIPPED_ENGINES=""
           fi
           CLICK_ROWS="${CLICK_FULL_ROWS:-${CLICK_ENGINES}}"
+          SKIP_ROWS=""
+          FAIL_ROWS=""
           if [[ -n "${CLICK_ROWS}" ]]; then
               while IFS=$'\t' read -r group rows; do
                   [[ -z "${group}" || -z "${rows}" ]] && continue
@@ -813,37 +863,88 @@ jobs:
                   for row in "${click_rows[@]}"; do
                       [[ -z "${row}" ]] && continue
                       fields="${row}|"
-                      IFS='|' read -r engine passed failed skipped version mode first_case status url <<< "${fields}"
+                      IFS='|' read -r engine passed failed skipped version mode first_case status url extra <<< "${fields}"
                       # Detailed rows already contain the display mode and first failed case.
                       if [[ "${engine}" =~ ^[A-Za-z0-9_.-]+$ ]] \
                           && [[ "${passed}" =~ ^[0-9]+$ ]] \
                           && [[ "${failed}" =~ ^[0-9]+$ ]] \
                           && [[ "${skipped}" =~ ^[0-9]+$ ]] \
                           && [[ "${status}" =~ ^\[(PASSED|FAILED|SKIPPED)\]$ ]]; then
-                          url="${url:-${CLICK_JOB_URL}}"
-                          GROUP_RESULT="${GROUP_RESULT:+${GROUP_RESULT}##}${engine}|${passed}|${failed}|${skipped}|${version}|${mode}|${first_case}|${status}|${url}"
+                          url="${url:-${extra:-${CLICK_JOB_URL}}}"
+                          detailed_row="${engine}|${passed}|${failed}|${skipped}|${version}|${mode}|${first_case}|${status}|${url}"
+                          # Failed and skipped rows go to global tables instead
+                          # of the per-category cards; passed rows stay grouped.
+                          case "${status}" in
+                              "[SKIPPED]")
+                                  SKIP_ROWS="${SKIP_ROWS:+${SKIP_ROWS}##}${detailed_row}"
+                                  continue
+                                  ;;
+                              "[FAILED]")
+                                  FAIL_ROWS="${FAIL_ROWS:+${FAIL_ROWS}##}${detailed_row}"
+                                  continue
+                                  ;;
+                          esac
+                          GROUP_RESULT="${GROUP_RESULT:+${GROUP_RESULT}##}${detailed_row}"
                           continue
                       fi
 
-                      # Fallback for older parser/log formats with only mode status.
-                      engine="${row%%|*}"
-                      detail="${row#*|}"
-                      # Mode names are not ASCII. Reject shell metacharacters only.
+                      # Compact rows: engine|engine/mode/version|[STATUS]
+                      # (or legacy label|[STATUS] where label is engine[/mode[/version]]).
+                      label="${row%|*}"
+                      detail="${row##*|}"
+                      case "${label}" in
+                          *"|"*)
+                              # Three-field form: strip the leading engine field;
+                              # the remainder is the engine/mode/version label.
+                              engine="${label%%|*}"
+                              label="${label#*|}"
+                              ;;
+                          */*)
+                              # Two-field form: label is engine/mode/version.
+                              engine="${label%%/*}"
+                              label="${label}"
+                              ;;
+                          *)
+                              engine="${label}"
+                              ;;
+                      esac
+                      # Reject shell metacharacters in the engine name.
                       case "${engine}" in
                           *'$'*|*' '*|*'`'*|*'"'*|*"'"*|*'|'*|*';'*|*'>'*|*'<'*|*')'*|*'('*|*'&'*|*\\*) continue ;;
                           '') continue ;;
                       esac
                       [[ "${detail}" =~ ^\[(PASSED|FAILED|SKIPPED)\]$ ]] || continue
-                      GROUP_RESULT="${GROUP_RESULT:+${GROUP_RESULT}##}${engine}|${detail}"
+                      compact_row="${engine}|${label}|${detail}"
+                      case "${detail}" in
+                          "[SKIPPED]")
+                              SKIP_ROWS="${SKIP_ROWS:+${SKIP_ROWS}##}${compact_row}"
+                              continue
+                              ;;
+                          "[FAILED]")
+                              FAIL_ROWS="${FAIL_ROWS:+${FAIL_ROWS}##}${compact_row}"
+                              continue
+                              ;;
+                      esac
+                      GROUP_RESULT="${GROUP_RESULT:+${GROUP_RESULT}##}${compact_row}"
                   done
                   [[ -z "${GROUP_RESULT}" ]] && continue
                   send_card "[${CLOUD_VERSION}] Web Click Tests 创建,删除 ${group} [${date_ret}]" "${GROUP_RESULT}" "installer-full"
               done < <(python3 .github/utils/click_engine_results.py --group "${CLICK_ROWS}")
           fi
+          # One global table each for skipped and failed rows, pushed after all
+          # passed tables so failures are easiest to spot at the end.
+          if [[ -n "${SKIP_ROWS}" ]]; then
+              send_card "[${CLOUD_VERSION}] Web Click Tests 创建,删除 Skipped [${date_ret}]" "${SKIP_ROWS}" "installer-full"
+          fi
+          if [[ -n "${FAIL_ROWS}" ]]; then
+              send_card "[${CLOUD_VERSION}] Web Click Tests 创建,删除 Failed [${date_ret}]" "${FAIL_ROWS}" "installer-full"
+          fi
           if [[ -n "${CLICK_SUMMARY}" ]]; then
               echo "==================== click test summary ===================="
               echo "${CLICK_SUMMARY}"
-              send_text_message "${CLICK_SUMMARY}"
+              echo "FAILED_ENGINES=${FAILED_ENGINES}"
+              echo "SKIPPED_ENGINES=${SKIPPED_ENGINES}"
+              send_text_message "${CLICK_SUMMARY}" "${FAILED_ENGINES}" "${SKIPPED_ENGINES}"
           fi
 
   full-engine-test:
