@@ -573,39 +573,238 @@ get_kubeblocks_installer_suffix() {
 
 get_cloud_addon_chart_images() {
     local images_file="$1"
-    local source_version="$2"
-    local target_version="$3"
 
     while IFS= read -r image; do
-        [[ "$image" == *"-${source_version}" ]] || continue
         local image_name="${image%:*}"
         local image_tag="${image##*:}"
-        printf '%s:%s-%s\n' \
+        local image_version=""
+        # Tag format: <chart-name>-<chart-version>-v<release-version>
+        # e.g. pulsar-1.0.3-v2.4.0-alpha.164. Anchor the match at the end so a
+        # "-v" inside the chart name cannot be mistaken for the release suffix.
+        if [[ "$image_tag" =~ -(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+\.[0-9]+)?)$ ]]; then
+            image_version="${BASH_REMATCH[1]}"
+        fi
+        [[ -n "$image_version" ]] || continue
+        printf '%s:%s:%s\n' \
             "$image_name" \
-            "${image_tag%-${source_version}}" \
-            "$target_version"
+            "$image_tag" \
+            "$image_version"
     done < "$images_file"
+}
+
+# ==================== Cloud deletion targets ====================
+# Print "<version>|<image>:<tag>" for every cloud image that exists for the
+# given version. This keeps deletion ordering deterministic before any image
+# is removed.
+get_cloud_delete_targets() {
+    local version="$1"
+    local image_prefix="${2:-apecloud/}"
+
+    local -a images=(
+        "openconsole"
+        "apiserver"
+        "task-manager"
+        "cubetran-front"
+        "cr4w"
+        "relay"
+        "sentry"
+        "sentry-init"
+        "apecloud-charts"
+        "kb-cloud-installer"
+        "kubeblocks-console"
+        "kb-cloud-hook"
+        "kb-cloud-docs"
+        "kubeblocks-installer"
+    )
+
+    for image_name in "${images[@]}"; do
+        local image="${image_prefix}${image_name}"
+        local short_name="${image_name}"
+        local should_delete=false
+        local -a extra_tags=()
+
+        case "$short_name" in
+            "kb-cloud-installer")
+                if version_ge "$version" "v0.24.0-alpha.36"; then
+                    should_delete=true
+                fi
+                ;;
+            "apecloud-charts")
+                if version_in_range "$version" "v0.12.0-alpha.0" "v0.30.0-alpha.26"; then
+                    should_delete=true
+                fi
+                ;;
+            "sentry"|"sentry-init")
+                if version_in_range "$version" "v0.5.0-alpha.6" "v0.31.0-alpha.8"; then
+                    should_delete=true
+                fi
+                ;;
+            "relay")
+                if version_in_range "$version" "v0.6.0-alpha.4" "v0.31.0-alpha.66"; then
+                    should_delete=true
+                fi
+                ;;
+            "cr4w")
+                if version_ge "$version" "v0.21.0-alpha.6"; then
+                    should_delete=true
+                fi
+                ;;
+            "cubetran-front")
+                if version_in_range "$version" "v0.5.6-alpha.1" "v2.2.0-alpha.195"; then
+                    should_delete=true
+                fi
+                ;;
+            "task-manager")
+                if version_le "$version" "v0.31.0-alpha.8"; then
+                    should_delete=true
+                fi
+                ;;
+            "apiserver")
+                should_delete=true
+                if version_in_range "$version" "v0.25.0-alpha.0" "v0.26.0-alpha.9"; then
+                    extra_tags+=("${version}-jni")
+                fi
+                ;;
+            "openconsole")
+                if version_le "$version" "v0.9.0-alpha.3"; then
+                    should_delete=false
+                    extra_tags+=("default-${version}" "managed-${version}" "anywhere-${version}")
+                elif version_in_range "$version" "v0.31.0-alpha.23" "v2.3.0-alpha.1"; then
+                    should_delete=true
+                    extra_tags+=("${version}-admin" "${version}-console")
+                elif version_le "$version" "v0.31.0-alpha.23"; then
+                    should_delete=true
+                else
+                    should_delete=false
+                fi
+                ;;
+            "kubeblocks-console")
+                if version_ge "$version" "v2.2.0-alpha.76"; then
+                    should_delete=true
+                    if version_ge "$version" "v2.3.0-alpha.56"; then
+                        extra_tags+=("${version}-rds")
+                    fi
+                fi
+                ;;
+            "kb-cloud-hook")
+                if version_ge "$version" "v0.28.0-alpha.102"; then
+                    should_delete=true
+                fi
+                ;;
+            "kb-cloud-docs")
+                if version_ge "$version" "v1.1.0-alpha.9"; then
+                    should_delete=true
+                fi
+                ;;
+            "kubeblocks-installer")
+                if version_ge "$version" "v0.28.0-alpha.30"; then
+                    local suffix
+                    suffix=$(get_kubeblocks_installer_suffix "$version")
+                    if [[ -n "$suffix" ]]; then
+                        printf '%s|%s:%s\n' "$version" "$image" "${version}${suffix}-offline"
+                    else
+                        printf '%s|%s:%s\n' "$version" "$image" "${version}-offline"
+                    fi
+                fi
+                ;;
+            *)
+                should_delete=true
+                ;;
+        esac
+
+        if $should_delete; then
+            printf '%s|%s:%s\n' "$version" "$image" "$version"
+        fi
+
+        for extra_tag in "${extra_tags[@]}"; do
+            printf '%s|%s:%s\n' "$version" "$image" "$extra_tag"
+        done
+    done
+}
+
+# Delete one image:tag and report whether the removal succeeded. Docker Hub's
+# remover prints "failed to remove" for registry-side failures while still
+# exiting 0, so capture its output and treat that marker as a failure.
+cloud_delete_docker_target() {
+    local target="$1"
+    local output
+    if output=$(docker run --rm \
+            apecloud/remove-dockerhub-tag \
+            --user "$USER" \
+            --password "$PASSWORD" \
+            "$target" 2>&1); then
+        printf '%s\n' "$output"
+        # A 404 means the tag is already gone; treat it as an idempotent success.
+        if [[ "$output" == *"404 page not found"* ]]; then
+            return 0
+        fi
+        [[ "$output" != *"failed to remove"* ]]
+    else
+        printf '%s\n' "$output" >&2
+        return 1
+    fi
+}
+
+cloud_delete_skopeo_target() {
+    local target="$1"
+    local creds="$2"
+    local ref="docker://${target}"
+
+    # Aliyun ACR reports missing tags and manifest-schema problems with the
+    # same generic delete error, so check existence first. Only skip when the
+    # inspect error clearly means "not found"; auth/network errors still fall
+    # through to the delete attempt so real problems are not silently skipped.
+    local inspect_out inspect_rc=0
+    inspect_out=$(skopeo inspect --creds "$creds" "$ref" 2>&1 >/dev/null) || inspect_rc=$?
+    if [[ $inspect_rc -ne 0 ]]; then
+        if [[ "$inspect_out" == *"manifest unknown"* || "$inspect_out" == *"tag unknown"* || \
+              "$inspect_out" == *"name unknown"* || "$inspect_out" == *"not found"* || \
+              "$inspect_out" == *"may not exist"* || "$inspect_out" == *"404"* ]]; then
+            echo "skip $target (not found in registry)"
+            return 0
+        fi
+        echo "warn: inspect failed for $target, attempting delete anyway" >&2
+        printf '%s\n' "$inspect_out" >&2
+    fi
+
+    local output
+    if output=$(skopeo delete --creds "$creds" "$ref" 2>&1); then
+        printf '%s\n' "$output"
+        return 0
+    fi
+    printf '%s\n' "$output" >&2
+    # The tag was confirmed to exist above; a "not found" style error here
+    # means it disappeared concurrently, which is safe to ignore.
+    if [[ "$output" == *"manifest unknown"* || "$output" == *"not found"* ]]; then
+        return 0
+    fi
+
+    # The tag exists but deletion failed. Aliyun ACR can reject deleting a tag
+    # that points to a manifest list (multi-arch image); fall back to deleting
+    # by digest, removing child manifests as well.
+    local digest raw child
+    digest=$(skopeo inspect --creds "$creds" --format '{{.Digest}}' "$ref" 2>/dev/null || true)
+    if [[ -z "$digest" ]]; then
+        return 1
+    fi
+    raw=$(skopeo inspect --creds "$creds" --raw "$ref" 2>/dev/null || true)
+
+    echo "retry delete by digest ${target%:*}@${digest}" >&2
+    if skopeo delete --creds "$creds" "docker://${target%:*}@${digest}" >/dev/null 2>&1; then
+        if [[ "$raw" == *'"manifests"'* ]]; then
+            while IFS= read -r child; do
+                [[ -n "$child" ]] || continue
+                echo "delete child manifest ${target%:*}@${child}" >&2
+                skopeo delete --creds "$creds" "docker://${target%:*}@${child}" >/dev/null 2>&1 || true
+            done < <(printf '%s' "$raw" | jq -r '.manifests[]?.digest' 2>/dev/null)
+        fi
+        return 0
+    fi
+    return 1
 }
 
 # ==================== Docker Hub deletion function ====================
 delete_docker_images_cloud() {
-    local -a images=(
-        "apecloud/openconsole"
-        "apecloud/apiserver"
-        "apecloud/task-manager"
-        "apecloud/cubetran-front"
-        "apecloud/cr4w"
-        "apecloud/relay"
-        "apecloud/sentry"
-        "apecloud/sentry-init"
-        "apecloud/apecloud-charts"
-        "apecloud/kb-cloud-installer"
-        "apecloud/kubeblocks-console"
-        "apecloud/kb-cloud-hook"
-        "apecloud/kb-cloud-docs"
-        "apecloud/kubeblocks-installer"
-    )
-
     local -a versions
     IFS='|' read -r -a versions <<< "$TAG_NAME"
     if [[ ${#versions[@]} -eq 0 ]]; then
@@ -613,182 +812,48 @@ delete_docker_images_cloud() {
         return 0
     fi
 
-    local fail_count=0
-    local total_count=0
-    local max_concurrent=5
-    local current_jobs=0
-
+    local -a delete_targets=()
     for version in "${versions[@]}"; do
-        (
-            for image in "${images[@]}"; do
-                local short_name="${image#apecloud/}"
-                local should_delete=false
-                local -a extra_tags=()
-
-                case "$short_name" in
-                    "kb-cloud-installer")
-                        if version_ge "$version" "v0.24.0-alpha.36"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "apecloud-charts")
-                        if version_in_range "$version" "v0.12.0-alpha.0" "v0.30.0-alpha.26"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "sentry"|"sentry-init")
-                        if version_in_range "$version" "v0.5.0-alpha.6" "v0.31.0-alpha.8"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "relay")
-                        if version_in_range "$version" "v0.6.0-alpha.4" "v0.31.0-alpha.66"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "cr4w")
-                        if version_ge "$version" "v0.21.0-alpha.6"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "cubetran-front")
-                        if version_in_range "$version" "v0.5.6-alpha.1" "v2.2.0-alpha.195"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "task-manager")
-                        if version_le "$version" "v0.31.0-alpha.8"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "apiserver")
-                        should_delete=true
-                        if version_in_range "$version" "v0.25.0-alpha.0" "v0.26.0-alpha.9"; then
-                            extra_tags+=("${version}-jni")
-                        fi
-                        ;;
-                    "openconsole")
-                        if version_le "$version" "v0.9.0-alpha.3"; then
-                            should_delete=false
-                            extra_tags+=("default-${version}" "managed-${version}" "anywhere-${version}")
-                        elif version_in_range "$version" "v0.31.0-alpha.23" "v2.3.0-alpha.1"; then
-                            should_delete=true
-                            extra_tags+=("${version}-admin" "${version}-console")
-                        elif version_le "$version" "v0.31.0-alpha.23"; then
-                            should_delete=true
-                        else
-                            should_delete=false
-                        fi
-                        ;;
-                    "kubeblocks-console")
-                        if version_ge "$version" "v2.2.0-alpha.76"; then
-                            should_delete=true
-                            if version_ge "$version" "v2.3.0-alpha.56"; then
-                                extra_tags+=("${version}-rds")
-                            fi
-                        fi
-                        ;;
-                    "kb-cloud-hook")
-                        if version_ge "$version" "v0.28.0-alpha.102"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "kb-cloud-docs")
-                        if version_ge "$version" "v1.1.0-alpha.9"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "kubeblocks-installer")
-                        # For Docker Hub, tags follow the same pattern as Alibaba Cloud.
-                        if version_ge "$version" "v0.28.0-alpha.30"; then
-                            suffix=$(get_kubeblocks_installer_suffix "$version")
-                            if [[ -n "$suffix" ]]; then
-                                full_tag="${version}${suffix}-offline"
-                            else
-                                full_tag="${version}-offline"
-                            fi
-                            echo "delete $image:$full_tag"
-                            ((total_count++))
-                            if ! docker run --rm \
-                                    apecloud/remove-dockerhub-tag \
-                                    --user "$USER" \
-                                    --password "$PASSWORD" \
-                                    "$image:$full_tag"; then
-                                echo "error: failed to delete $image:$full_tag" >&2
-                                ((fail_count++))
-                            fi
-                        fi
-                        # Do not attempt to delete the plain ${version} tag
-                        continue
-                        ;;
-                    *)
-                        should_delete=true
-                        ;;
-                esac
-
-                # Delete the primary tag if needed
-                if $should_delete; then
-                    echo "delete $image:$version"
-                    ((total_count++))
-                    if ! docker run --rm \
-                            apecloud/remove-dockerhub-tag \
-                            --user "$USER" \
-                            --password "$PASSWORD" \
-                            "$image:$version"; then
-                        echo "error: failed to delete $image:$version" >&2
-                        ((fail_count++))
-                    fi
-                fi
-
-                # Delete any extra tags
-                for extra_tag in "${extra_tags[@]}"; do
-                    echo "delete $image:$extra_tag"
-                    ((total_count++))
-                    if ! docker run --rm \
-                            apecloud/remove-dockerhub-tag \
-                            --user "$USER" \
-                            --password "$PASSWORD" \
-                            "$image:$extra_tag"; then
-                        echo "error: failed to delete $image:$extra_tag" >&2
-                        ((fail_count++))
-                    fi
-                done
-            done
-        ) &
-        ((current_jobs++))
-        if [[ $current_jobs -ge $max_concurrent ]]; then
-            wait -n
-            ((current_jobs--))
-        fi
+        while IFS='|' read -r _target_version target_image; do
+            [[ -n "$_target_version" && -n "$target_image" ]] || continue
+            delete_targets+=("${target_image}")
+        done < <(get_cloud_delete_targets "$version" "apecloud/")
     done
-    wait
 
     if [[ -n "$IMAGES_LIST" && -f "$IMAGES_LIST" ]]; then
-        local source_version="${versions[0]}"
+        local -a addon_images=()
+        while IFS=':' read -r image_name image_tag image_version; do
+            [[ -n "$image_name" && -n "$image_tag" && -n "$image_version" ]] || continue
+            addon_images+=("${image_name}|${image_tag}|${image_version}")
+        done < <(get_cloud_addon_chart_images "$IMAGES_LIST")
+
         for version in "${versions[@]}"; do
             if version_ge "$version" "v2.4.0-alpha.158"; then
-                while IFS= read -r image; do
-                    local full_image="docker.io/${image}"
-                    echo "delete $full_image"
-                    ((total_count++))
-                    if ! docker run --rm \
-                            apecloud/remove-dockerhub-tag \
-                            --user "$USER" \
-                            --password "$PASSWORD" \
-                            "$full_image"; then
-                        echo "error: failed to delete $full_image" >&2
-                        ((fail_count++))
-                    fi
-                done < <(get_cloud_addon_chart_images "$IMAGES_LIST" "$source_version" "$version")
+                for addon_image in "${addon_images[@]}"; do
+                    IFS='|' read -r image_name image_tag image_version <<< "$addon_image"
+                    [[ "$image_version" == "$version" ]] || continue
+                    delete_targets+=("${image_name}:${image_tag}")
+                done
             fi
         done
     fi
 
+    local fail_count=0
+    local total_count=${#delete_targets[@]}
+    local target
+    for target in "${delete_targets[@]}"; do
+        echo "delete $target"
+        if ! cloud_delete_docker_target "$target"; then
+            echo "error: failed to delete $target" >&2
+            ((fail_count++))
+        fi
+    done
+
     if [[ $fail_count -gt 0 ]]; then
         echo "$(tput -T xterm setaf 1)$fail_count/$total_count deletions failed$(tput -T xterm sgr0)"
-    else
-        echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
+        return 1
     fi
+    echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
 }
 
 # ==================== Alibaba Cloud deletion function ====================
@@ -799,23 +864,6 @@ delete_aliyun_images_generic_cloud() {
         return 1
     fi
 
-    local -a images=(
-        "apecloud/openconsole"
-        "apecloud/apiserver"
-        "apecloud/task-manager"
-        "apecloud/cubetran-front"
-        "apecloud/cr4w"
-        "apecloud/relay"
-        "apecloud/sentry"
-        "apecloud/sentry-init"
-        "apecloud/apecloud-charts"
-        "apecloud/kb-cloud-installer"
-        "apecloud/kubeblocks-console"
-        "apecloud/kb-cloud-hook"
-        "apecloud/kb-cloud-docs"
-        "apecloud/kubeblocks-installer"
-    )
-
     local -a versions
     IFS='|' read -r -a versions <<< "$TAG_NAME"
     if [[ ${#versions[@]} -eq 0 ]]; then
@@ -823,11 +871,7 @@ delete_aliyun_images_generic_cloud() {
         return 0
     fi
 
-    local fail_count=0
-    local total_count=0
-    local max_concurrent=10
-    local current_jobs=0
-
+    local -a delete_targets=()
     for version in "${versions[@]}"; do
         # Alibaba Cloud registry only contains images from v0.15.0-alpha.10 onward
         if version_lt "$version" "v0.15.0-alpha.10"; then
@@ -835,175 +879,139 @@ delete_aliyun_images_generic_cloud() {
             continue
         fi
 
-        (
-            for image in "${images[@]}"; do
-                local short_name="${image#apecloud/}"
-                local should_delete=false
-                local -a extra_tags=()
-
-                case "$short_name" in
-                    "kb-cloud-installer")
-                        if version_ge "$version" "v0.24.0-alpha.36"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "apecloud-charts")
-                        if version_in_range "$version" "v0.12.0-alpha.0" "v0.30.0-alpha.26"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "sentry"|"sentry-init")
-                        if version_in_range "$version" "v0.5.0-alpha.6" "v0.31.0-alpha.8"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "relay")
-                        if version_in_range "$version" "v0.6.0-alpha.4" "v0.31.0-alpha.66"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "cr4w")
-                        if version_ge "$version" "v0.21.0-alpha.6"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "cubetran-front")
-                        if version_in_range "$version" "v0.5.6-alpha.1" "v2.2.0-alpha.195"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "task-manager")
-                        if version_le "$version" "v0.31.0-alpha.8"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "apiserver")
-                        should_delete=true
-                        if version_in_range "$version" "v0.25.0-alpha.0" "v0.26.0-alpha.9"; then
-                            extra_tags+=("${version}-jni")
-                        fi
-                        ;;
-                    "openconsole")
-                        if version_le "$version" "v0.9.0-alpha.3"; then
-                            should_delete=false
-                            extra_tags+=("default-${version}" "managed-${version}" "anywhere-${version}")
-                        elif version_in_range "$version" "v0.31.0-alpha.23" "v2.3.0-alpha.1"; then
-                            should_delete=true
-                            extra_tags+=("${version}-admin" "${version}-console")
-                        elif version_le "$version" "v0.31.0-alpha.23"; then
-                            should_delete=true
-                        else
-                            should_delete=false
-                        fi
-                        ;;
-                    "kubeblocks-console")
-                        if version_ge "$version" "v2.2.0-alpha.76"; then
-                            should_delete=true
-                            if version_ge "$version" "v2.3.0-alpha.56"; then
-                                extra_tags+=("${version}-rds")
-                            fi
-                        fi
-                        ;;
-                    "kb-cloud-hook")
-                        if version_ge "$version" "v0.28.0-alpha.102"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "kb-cloud-docs")
-                        if version_ge "$version" "v1.1.0-alpha.9"; then
-                            should_delete=true
-                        fi
-                        ;;
-                    "kubeblocks-installer")
-                        # Tags are of the form ${version}${suffix}-offline. Use suffix mapping.
-                        if version_ge "$version" "v0.28.0-alpha.30"; then
-                            suffix=$(get_kubeblocks_installer_suffix "$version")
-                            if [[ -n "$suffix" ]]; then
-                                full_tag="${version}${suffix}-offline"
-                            else
-                                full_tag="${version}-offline"
-                            fi
-                            full_image="${registry_domain}/${image}:${full_tag}"
-                            echo "delete $full_image"
-                            ((total_count++))
-                            if ! skopeo delete \
-                                    --creds "$USER:$PASSWORD" \
-                                    "docker://${full_image}"; then
-                                echo "error: failed to delete ${image}:${full_tag}" >&2
-                                ((fail_count++))
-                            fi
-                        fi
-                        # Skip primary tag deletion (does not exist)
-                        continue
-                        ;;
-                    *)
-                        should_delete=true
-                        ;;
-                esac
-
-                # Delete primary tag if needed
-                if $should_delete; then
-                    full_image="${registry_domain}/${image}:${version}"
-                    echo "delete $full_image"
-                    ((total_count++))
-                    if ! skopeo delete \
-                            --creds "$USER:$PASSWORD" \
-                            "docker://${full_image}"; then
-                        echo "error: failed to delete ${image}:${version}" >&2
-                        ((fail_count++))
-                    fi
-                fi
-
-                # Delete any extra tags
-                for extra_tag in "${extra_tags[@]}"; do
-                    extra_full_image="${registry_domain}/${image}:${extra_tag}"
-                    echo "delete $extra_full_image"
-                    ((total_count++))
-                    if ! skopeo delete \
-                            --creds "$USER:$PASSWORD" \
-                            "docker://${extra_full_image}"; then
-                        echo "error: failed to delete ${image}:${extra_tag}" >&2
-                        ((fail_count++))
-                    fi
-                done
-            done
-        ) &
-        ((current_jobs++))
-        if [[ $current_jobs -ge $max_concurrent ]]; then
-            wait -n
-            ((current_jobs--))
-        fi
+        while IFS='|' read -r _target_version target_image; do
+            [[ -n "$_target_version" && -n "$target_image" ]] || continue
+            delete_targets+=("${target_image}")
+        done < <(get_cloud_delete_targets "$version" "${registry_domain}/apecloud/")
     done
-    wait
 
     if [[ -n "$IMAGES_LIST" && -f "$IMAGES_LIST" ]]; then
-        local source_version="${versions[0]}"
+        local -a addon_images=()
+        while IFS=':' read -r image_name image_tag image_version; do
+            [[ -n "$image_name" && -n "$image_tag" && -n "$image_version" ]] || continue
+            addon_images+=("${image_name}|${image_tag}|${image_version}")
+        done < <(get_cloud_addon_chart_images "$IMAGES_LIST")
+
         for version in "${versions[@]}"; do
             if version_ge "$version" "v2.4.0-alpha.158"; then
-                while IFS= read -r image; do
-                    local full_image="${registry_domain}/${image}"
-                    echo "delete $full_image"
-                    ((total_count++))
-                    if ! skopeo delete \
-                            --creds "$USER:$PASSWORD" \
-                            "docker://${full_image}"; then
-                        echo "error: failed to delete ${full_image}" >&2
-                        ((fail_count++))
-                    fi
-                done < <(get_cloud_addon_chart_images "$IMAGES_LIST" "$source_version" "$version")
+                for addon_image in "${addon_images[@]}"; do
+                    IFS='|' read -r image_name image_tag image_version <<< "$addon_image"
+                    [[ "$image_version" == "$version" ]] || continue
+                    delete_targets+=("${registry_domain}/${image_name}:${image_tag}")
+                done
             fi
         done
     fi
 
+    local fail_count=0
+    local total_count=${#delete_targets[@]}
+    local target
+    for target in "${delete_targets[@]}"; do
+        echo "delete $target"
+        if ! cloud_delete_skopeo_target "$target" "$USER:$PASSWORD"; then
+            echo "error: failed to delete $target" >&2
+            ((fail_count++))
+        fi
+    done
+
     if [[ $fail_count -gt 0 ]]; then
         echo "$(tput -T xterm setaf 1)$fail_count/$total_count deletions failed$(tput -T xterm sgr0)"
-    else
-        echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
+        return 1
     fi
+    echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
 }
 
 delete_aliyun_images_cloud() {
     delete_aliyun_images_generic_cloud "apecloud-registry.cn-zhangjiakou.cr.aliyuncs.com"
+}
+
+# ==================== Addon chart images only deletion ====================
+# Print "<name>:<tag>" for every apecloud-addon-charts image in IMAGES_LIST
+# whose embedded cloud version is one of the versions in TAG_NAME. Tags carry
+# their own release version (e.g. pulsar-1.0.3-v2.4.0-alpha.164), so matching
+# the embedded version selects exactly the tags built for that release.
+get_cloud_addon_delete_targets() {
+    [[ -n "$IMAGES_LIST" && -f "$IMAGES_LIST" ]] || return 0
+
+    local -a versions
+    IFS='|' read -r -a versions <<< "$TAG_NAME"
+
+    local -a addon_images=()
+    while IFS=':' read -r image_name image_tag image_version; do
+        [[ -n "$image_name" && -n "$image_tag" && -n "$image_version" ]] || continue
+        addon_images+=("${image_name}|${image_tag}|${image_version}")
+    done < <(get_cloud_addon_chart_images "$IMAGES_LIST")
+
+    local version addon_image image_name image_tag image_version
+    for version in "${versions[@]}"; do
+        for addon_image in "${addon_images[@]}"; do
+            IFS='|' read -r image_name image_tag image_version <<< "$addon_image"
+            [[ "$image_version" == "$version" ]] || continue
+            printf '%s:%s\n' "$image_name" "$image_tag"
+        done
+    done
+}
+
+# Delete only apecloud-addon-charts images from Docker Hub.
+delete_docker_addon_images_cloud() {
+    local -a delete_targets=()
+    local target
+    while IFS= read -r target; do
+        [[ -n "$target" ]] && delete_targets+=("$target")
+    done < <(get_cloud_addon_delete_targets)
+
+    if [[ ${#delete_targets[@]} -eq 0 ]]; then
+        echo "no addon chart images to delete"
+        return 0
+    fi
+
+    local fail_count=0
+    local total_count=${#delete_targets[@]}
+    for target in "${delete_targets[@]}"; do
+        echo "delete $target"
+        if ! cloud_delete_docker_target "$target"; then
+            echo "error: failed to delete $target" >&2
+            ((fail_count++))
+        fi
+    done
+
+    if [[ $fail_count -gt 0 ]]; then
+        echo "$(tput -T xterm setaf 1)$fail_count/$total_count deletions failed$(tput -T xterm sgr0)"
+        return 1
+    fi
+    echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
+}
+
+# Delete only apecloud-addon-charts images from the Aliyun registry.
+delete_aliyun_addon_images_cloud() {
+    local registry_domain="apecloud-registry.cn-zhangjiakou.cr.aliyuncs.com"
+
+    local -a delete_targets=()
+    local target
+    while IFS= read -r target; do
+        [[ -n "$target" ]] && delete_targets+=("${registry_domain}/${target}")
+    done < <(get_cloud_addon_delete_targets)
+
+    if [[ ${#delete_targets[@]} -eq 0 ]]; then
+        echo "no addon chart images to delete"
+        return 0
+    fi
+
+    local fail_count=0
+    local total_count=${#delete_targets[@]}
+    for target in "${delete_targets[@]}"; do
+        echo "delete $target"
+        if ! cloud_delete_skopeo_target "$target" "$USER:$PASSWORD"; then
+            echo "error: failed to delete $target" >&2
+            ((fail_count++))
+        fi
+    done
+
+    if [[ $fail_count -gt 0 ]]; then
+        echo "$(tput -T xterm setaf 1)$fail_count/$total_count deletions failed$(tput -T xterm sgr0)"
+        return 1
+    fi
+    echo "$(tput -T xterm setaf 2)all $total_count images deleted$(tput -T xterm sgr0)"
 }
 
 set_runs_jobs() {
@@ -2407,9 +2415,31 @@ main() {
         ;;
         50)
             delete_docker_images_cloud
+            local TYPE_50_STATUS=$?
+            if [[ $TYPE_50_STATUS -ne 0 ]]; then
+                return $TYPE_50_STATUS
+            fi
         ;;
         51)
             delete_aliyun_images_cloud
+            local TYPE_51_STATUS=$?
+            if [[ $TYPE_51_STATUS -ne 0 ]]; then
+                return $TYPE_51_STATUS
+            fi
+        ;;
+        52)
+            delete_docker_addon_images_cloud
+            local TYPE_52_STATUS=$?
+            if [[ $TYPE_52_STATUS -ne 0 ]]; then
+                return $TYPE_52_STATUS
+            fi
+        ;;
+        53)
+            delete_aliyun_addon_images_cloud
+            local TYPE_53_STATUS=$?
+            if [[ $TYPE_53_STATUS -ne 0 ]]; then
+                return $TYPE_53_STATUS
+            fi
         ;;
     esac
 }

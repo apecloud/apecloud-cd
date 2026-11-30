@@ -124,18 +124,20 @@ jobs:
           repository: apecloud/apecloud-cd
           ref: ${{ inputs.APECD_REF || 'main' }}
 
-      - name: Checkout apecloud
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud
-          path: apecloud
-          ref: ${{ needs.get-version.outputs.delete-version-first }}
-          token: ${{ env.GH_TOKEN }}
-
       - name: Get addon chart images
         run: |
-          yq e '.. | select(tag == "!!str" and test("^apecloud/apecloud-addon-charts:"))' \
-              apecloud/manifests/deploy-manifests.yaml | sort -u > addon-chart-images.txt
+          : > addon-chart-images.txt
+          IFS='|' read -ra VERSIONS <<< "${{ needs.get-version.outputs.delete-version }}"
+          for version in "${VERSIONS[@]}"; do
+              echo "fetch deploy-manifests for $version"
+              gh api "repos/apecloud/apecloud/contents/manifests/deploy-manifests.yaml?ref=${version}" \
+                  -H "Accept: application/vnd.github.raw" \
+                  | grep -oE 'apecloud/apecloud-addon-charts:[A-Za-z0-9._+-]+' \
+                  | sort -u >> addon-chart-images.txt || true
+          done
+          sort -u -o addon-chart-images.txt addon-chart-images.txt
+          echo "addon chart images: $(wc -l < addon-chart-images.txt)"
+          cat addon-chart-images.txt
 
       - name: Delete DockerHub images
         run: |
@@ -162,18 +164,20 @@ jobs:
           path: apecloud-cd
           ref: ${{ inputs.APECD_REF || 'main' }}
 
-      - name: Checkout apecloud
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud
-          path: apecloud
-          ref: ${{ needs.get-version.outputs.delete-version-first }}
-          token: ${{ env.GH_TOKEN }}
-
       - name: Get addon chart images
         run: |
-          yq e '.. | select(tag == "!!str" and test("^apecloud/apecloud-addon-charts:"))' \
-              apecloud/manifests/deploy-manifests.yaml | sort -u > addon-chart-images.txt
+          : > addon-chart-images.txt
+          IFS='|' read -ra VERSIONS <<< "${{ needs.get-version.outputs.delete-version }}"
+          for version in "${VERSIONS[@]}"; do
+              echo "fetch deploy-manifests for $version"
+              gh api "repos/apecloud/apecloud/contents/manifests/deploy-manifests.yaml?ref=${version}" \
+                  -H "Accept: application/vnd.github.raw" \
+                  | grep -oE 'apecloud/apecloud-addon-charts:[A-Za-z0-9._+-]+' \
+                  | sort -u >> addon-chart-images.txt || true
+          done
+          sort -u -o addon-chart-images.txt addon-chart-images.txt
+          echo "addon chart images: $(wc -l < addon-chart-images.txt)"
+          cat addon-chart-images.txt
 
       - name: Install skopeo
         run: |
