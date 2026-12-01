@@ -8,6 +8,7 @@ add_chart_repo() {
     helm repo add ${KB_REPO_NAME} ${KB_REPO_URL}
     helm repo update ${KB_REPO_NAME}
 
+    helm repo remove ${KB_ENT_REPO_NAME}
     echo "helm repo add ${KB_ENT_REPO_NAME} --username *** --password *** ${KB_ENT_REPO_URL}"
     helm repo add ${KB_ENT_REPO_NAME} --username ${JIHULAB_ACCESS_USER} --password ${JIHULAB_ACCESS_TOKEN} ${KB_ENT_REPO_URL}
     helm repo update ${KB_ENT_REPO_NAME}
