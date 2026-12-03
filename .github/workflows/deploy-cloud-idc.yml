@@ -1,4 +1,4 @@
-name: Deploy Cloud Extra
+name: Deploy Cloud IDC
 
 on:
   workflow_dispatch:
@@ -94,6 +94,7 @@ env:
   CHART_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
   OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
   OSS_BUCKET: "kubeblocks-oss"
+  OSS_BUCKET_2: "apecloud-oss"
 
 
 jobs:
@@ -147,18 +148,16 @@ jobs:
           chmod 600 $HOME/.kube/config
 
       - name: Create Deploy Pod
+        shell: bash
         run: |
-          run_file_log="run_deploy_result.log"
-          touch ${run_file_log}
+          run_file_log="$RUNNER_TEMP/run_deploy_result.log"
+          deploy_script="$RUNNER_TEMP/test_cloud_deploy.sh"
+          wget -O "$deploy_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh'
+          bash "$deploy_script" \
+              --release-version "$RELEASE_VERSION" \
+              --env "$CLOUD_ENV_NAME" | tee "$run_file_log"
 
-          export JIHULAB_ACCESS_USER="${{ env.JIHULAB_ACCESS_USER }}"
-          export JIHULAB_ACCESS_TOKEN="${{ env.JIHULAB_ACCESS_TOKEN }}"
-
-          bash test_cloud_deploy.sh \
-              --release-version "${{ inputs.VERSION }}" \
-              --env "${{ inputs.CLOUD_ENV_NAME }}" | tee -a ${run_file_log}
-
-          CLOUD_DEPLOY_POD_NAME="$(cat ${run_file_log} | (grep '\[CLOUD-DEPLOY-POD-NAME\]' || true) )"
+          CLOUD_DEPLOY_POD_NAME="$(cat "$run_file_log" | (grep '\[CLOUD-DEPLOY-POD-NAME\]' || true) )"
           if [[ -n "${CLOUD_DEPLOY_POD_NAME}" && "$CLOUD_DEPLOY_POD_NAME" == "[CLOUD-DEPLOY-POD-NAME]"* ]]; then
               CLOUD_DEPLOY_POD_NAME=${CLOUD_DEPLOY_POD_NAME#*"[CLOUD-DEPLOY-POD-NAME]"}
           fi
@@ -277,12 +276,11 @@ jobs:
 
       - name: Upgrade Addon
         run: |
-          OSS_BUCKET="${{ env.OSS_BUCKET }}"
-          OSS_ENDPOINT="${{ env.OSS_ENDPOINT }}"
-          CLOUD_VERSION="${{ inputs.VERSION }}"
-          wget https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${CLOUD_VERSION}/manifests.yaml
-          MANIFESTS_FILE="./manifests.yaml"
-          bash manifests_charts_addon_upgrade.sh "${MANIFESTS_FILE}"
+          addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
+          manifests_file="$RUNNER_TEMP/manifests.yaml"
+          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          bash "$addon_script" "$manifests_file"
 
   upgrade-addon-extra:
     if: ${{ inputs.UPGRADE_ADDON && inputs.UPGRADE_ADDON_EXTRA_ENV != '' }}
@@ -319,9 +317,8 @@ jobs:
 
       - name: Upgrade Addon
         run: |
-          OSS_BUCKET="${{ env.OSS_BUCKET }}"
-          OSS_ENDPOINT="${{ env.OSS_ENDPOINT }}"
-          CLOUD_VERSION="${{ inputs.VERSION }}"
-          wget https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${CLOUD_VERSION}/manifests.yaml
-          MANIFESTS_FILE="./manifests.yaml"
-          bash manifests_charts_addon_upgrade.sh "${MANIFESTS_FILE}"
+          addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
+          manifests_file="$RUNNER_TEMP/manifests.yaml"
+          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          bash "$addon_script" "$manifests_file"
