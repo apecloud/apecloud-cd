@@ -71,21 +71,15 @@ env:
   IDC_KUBECONFIG_2: ${{ secrets.IDC_KUBECONFIG_2 }}
   IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
   GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-
+  OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
+  OSS_BUCKET_2: "apecloud-oss"
 
 jobs:
   e2e-cluster-clear:
-    runs-on: ubuntu-latest
+    runs-on: [ self-hosted, idc-e2e ]
     timeout-minutes: 5
     continue-on-error: true
     steps:
-      - name: Checkout testinfra Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/testinfra
-          path: ./
-          token: ${{ env.GH_TOKEN }}
-
       - name: clear e2e backup
         continue-on-error: true
         run: |
@@ -187,7 +181,9 @@ jobs:
           fi
           
           # run e2e clear cluster
-          bash test/cloud/test_cloud_e2e_clear.sh \
+          clear_script="$RUNNER_TEMP/test_cloud_e2e_clear.sh"
+          wget -O "$clear_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_e2e_clear.sh"
+          bash "$clear_script" \
               --release-version "${{ inputs.cloud_version }}" \
               --env "${DELETE_ENV_NAME}" | tee -a ${run_file_log}
           
