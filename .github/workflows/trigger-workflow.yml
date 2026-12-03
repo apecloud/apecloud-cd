@@ -139,7 +139,6 @@ jobs:
         run: |
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
-          git remote set-url --push origin https://${GITHUB_ACTOR}:${{ env.GITHUB_TOKEN }}@github.com/${{ inputs.GITHUB_REPO }}.git  
           git checkout -b ${{ inputs.BRANCH_NAME }}
           git push -u origin ${{ inputs.BRANCH_NAME }} 
 

@@ -23,10 +23,11 @@ jobs:
           path: apecloud-cd
 
       - name: set pick label
+        env:
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODYS: ${{ github.event.comment.body }}
+          EXTRA_LABEL: ${{ inputs.EXTRA_LABEL }}
         run: |
-          PR_NUMBER="${{ github.event.issue.number }}"
-          COMMENT_BODYS="${{ github.event.comment.body }}" 
-          EXTRA_LABEL="${{ inputs.EXTRA_LABEL }}"
           
           if [[ "${COMMENT_BODYS}" == *"Auto Cherry-pick Instructions"* ]]; then
               echo "Auto Cherry-pick Instructions"

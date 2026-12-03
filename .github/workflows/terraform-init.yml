@@ -310,7 +310,7 @@ jobs:
               fi
           fi
           
-          echo "$cmd"
+          echo "Running terraform deploy"
           eval "$cmd"
           K8S_CLUSTER_NAME="$(cat terraform.tfstate | yq eval '.outputs.cluster_name.value' -)"
           echo "k8s-cluster-name:${K8S_CLUSTER_NAME}"

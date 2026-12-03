@@ -124,5 +124,5 @@ jobs:
               fi
           fi
           
-          echo "$cmd"
+          echo "Sending message"
           eval "$cmd"
