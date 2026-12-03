@@ -58,6 +58,7 @@ env:
   IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
   OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
   OSS_BUCKET_2: "apecloud-oss"
+  GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
 
 
 jobs:
