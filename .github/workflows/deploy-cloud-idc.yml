@@ -13,11 +13,6 @@ on:
         type: string
         required: false
         default: ''
-      KUBECTL_VERSION:
-        description: "Install the specify version of kubectl (default: v1.28.3)"
-        type: string
-        required: false
-        default: 'v1.28.3'
       REMOVE_PREFIX:
         description: "Enable remove prefix v (default: true)"
         type: boolean
@@ -50,11 +45,6 @@ on:
         type: string
         required: false
         default: ''
-      KUBECTL_VERSION:
-        description: "Install the specify version of kubectl (default: v1.28.3)"
-        type: string
-        required: false
-        default: 'v1.28.3'
       REMOVE_PREFIX:
         description: "Enable remove prefix v (default: true)"
         type: boolean
@@ -85,7 +75,6 @@ env:
   IDC_KUBECONFIG_1: ${{ secrets.IDC_KUBECONFIG_1 }}
   IDC_KUBECONFIG_2: ${{ secrets.IDC_KUBECONFIG_2 }}
   IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
-  GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
   CLOUD_ENV_NAME: ${{ inputs.CLOUD_ENV_NAME }}
   RELEASE_VERSION: ${{ inputs.VERSION }}
   DEPLOY_RESULT: 0
