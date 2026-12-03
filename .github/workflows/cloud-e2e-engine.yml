@@ -9,10 +9,10 @@ on:
         required: false
         default: 'mysql,postgresql,redis'
       CLOUD_ENV_NAME:
-        description: "The cloud env name of test (e.g. idc) "
+        description: "The cloud env name of test (e.g. idc2) "
         type: string
         required: false
-        default: 'idc'
+        default: 'idc2'
       CLOUD_BRANCH:
         description: "The cloud branch name (e.g. main) "
         type: string
@@ -24,57 +24,10 @@ on:
         required: false
         default: 'main'
       CURRENT_VERSION:
-        description: "The current release version (e.g. v2.2) "
+        description: "The current release version (e.g. v2.3) "
         type: string
         required: false
-        default: 'v2.2'
-      TEST_INDEX:
-        description: "Test index"
-        type: string
-        required: false
-        default: ''
-      CLOUD_TEST_ENV:
-        description: "The cloud test env"
-        type: string
-        required: false
-        default: 'idc'
-      CLOUD_TEST_KB_VERSION:
-        description: "The cloud test kubeblocks version"
-        type: string
-        required: false
-        default: '1.0'
-      TEST_ENGINES_BATCH:
-        description: "The batched test engines (comma separated) for run-name display"
-        type: string
-        required: false
-        default: ''
-  workflow_call:
-    inputs:
-      TEST_ENGINES:
-        description: "The specify version of GO (e.g. mysql,postgresql,redis)"
-        type: string
-        required: false
-        default: 'mysql,postgresql,redis'
-      CLOUD_ENV_NAME:
-        description: "The cloud env name of test (e.g. v2.2) "
-        type: string
-        required: false
-        default: 'idc'
-      CLOUD_BRANCH:
-        description: "The cloud branch name (e.g. main) "
-        type: string
-        required: false
-        default: 'main'
-      APECD_REF:
-        description: "The branch name of apecloud-cd"
-        type: string
-        required: false
-        default: 'main'
-      CURRENT_VERSION:
-        description: "The current release version (e.g. v2.2) "
-        type: string
-        required: false
-        default: 'v2.2'
+        default: 'v2.3'
       TEST_INDEX:
         description: "Test index"
         type: string
@@ -99,11 +52,12 @@ on:
 run-name: Cloud E2E Engine Test on Env:${{ inputs.CLOUD_ENV_NAME }}:${{ inputs.CLOUD_TEST_ENV }}:${{ inputs.CLOUD_TEST_KB_VERSION }} ${{ inputs.TEST_ENGINES_BATCH != '' && inputs.TEST_ENGINES_BATCH || inputs.TEST_ENGINES }} Ref:${{ inputs.CLOUD_BRANCH }}
 
 env:
-  ACK_KUBECONFIG_DEV: ${{ secrets.ACK_KUBECONFIG_DEV }}
   IDC_KUBECONFIG: ${{ secrets.IDC_KUBECONFIG }}
   IDC_KUBECONFIG_1: ${{ secrets.IDC_KUBECONFIG_1 }}
   IDC_KUBECONFIG_2: ${{ secrets.IDC_KUBECONFIG_2 }}
   IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
+  OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
+  OSS_BUCKET_2: "apecloud-oss"
   GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
 
 
@@ -245,31 +199,8 @@ jobs:
       check-completed-5: ${{ steps.wait_cloud_e2e.outputs.check-completed-5 }}
       check-completed-6: ${{ steps.wait_cloud_e2e.outputs.check-completed-6 }}
       check-completed-7: ${{ steps.wait_cloud_e2e.outputs.check-completed-7 }}
-    runs-on: ubuntu-latest
+    runs-on: [ self-hosted, idc-e2e ]
     steps:
-      - name: Checkout testinfra Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/testinfra
-          path: ./
-          token: ${{ env.GH_TOKEN }}
-
-      - name: Checkout apecloud-cd Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud-cd
-          path: ./apecloud-cd
-          ref: ${{ inputs.APECD_REF }}
-
-      - name: Checkout apecloud Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud
-          path: ./apecloud
-          token: ${{ env.GH_TOKEN }}
-          ref: "${{ needs.get-test-engine.outputs.cloud-branch }}"
-          fetch-depth: 0
-
       - name: Configure ACK Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
         run: |
@@ -283,10 +214,6 @@ jobs:
           
           E2E_ENV_VARS=""
           case "$CLOUD_ENV_NAME" in
-              dev)
-                  echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
-                  E2E_ENV_VARS="${{ vars.E2E_ENV_VARS_DEV }}"
-              ;;
               idc)
                   echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
                   E2E_ENV_VARS="${{ vars.E2E_ENV_VARS_IDC }}"
@@ -306,10 +233,6 @@ jobs:
           esac
           chmod 600 $HOME/.kube/config
           echo E2E_ENV_VARS="$E2E_ENV_VARS" >> $GITHUB_ENV
-
-      - name: install python dateutil
-        run: |
-          pip3 install python-dateutil
 
       - name: run ${{ matrix.test-engine }}
         run: |
@@ -341,8 +264,10 @@ jobs:
           # run cloud e2e test
           set +e
           apply_ok="false"
+          e2e_script="$RUNNER_TEMP/test_cloud_e2e.sh"
+          wget -O "$e2e_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_e2e.sh"
           for i in $(seq 1 10); do
-              bash test/cloud/test_cloud_e2e.sh \
+              bash "$e2e_script" \
                   --test-type "engine-test" \
                   --pod-index "${TEST_JOB_INDEX}" \
                   --release-version "${{ needs.get-test-engine.outputs.cloud-branch }}" \
@@ -469,22 +394,8 @@ jobs:
       test-summary-5: ${{ steps.get_test_result.outputs.test-summary-5 }}
       test-summary-6: ${{ steps.get_test_result.outputs.test-summary-6 }}
       test-summary-7: ${{ steps.get_test_result.outputs.test-summary-7 }}
-    runs-on: ubuntu-latest
+    runs-on: [ self-hosted, idc-e2e ]
     steps:
-      - name: Checkout testinfra Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/testinfra
-          path: ./
-          token: ${{ env.GH_TOKEN }}
-
-      - name: Checkout apecloud-cd Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud-cd
-          path: ./apecloud-cd
-          ref: ${{ inputs.APECD_REF }}
-
       - name: Configure ACK Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
         run: |
@@ -498,10 +409,6 @@ jobs:
 
           E2E_ENV_VARS=""
           case "$CLOUD_ENV_NAME" in
-              dev)
-                  echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
-                  E2E_ENV_VARS="${{ vars.E2E_ENV_VARS_DEV }}"
-              ;;
               idc)
                   echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
                   E2E_ENV_VARS="${{ vars.E2E_ENV_VARS_IDC }}"
@@ -625,13 +532,20 @@ jobs:
           test_ret="$( grep "Test Suite Failed" ${test_file_log_path} || true )"
           TEST_RESULT_ALL="$(cat ${test_file_log_path} | (egrep 'SUCCESS!|FAIL!' | grep -- '--' || true))"
           echo "test result all:${TEST_RESULT_ALL}"
-          TEST_RESULT_ALL=$(python3 ${{ github.workspace }}/apecloud-cd/.github/utils/remove_ansi.py --ansi-str "$TEST_RESULT_ALL")
-          TEST_RESULT=$(bash ${{ github.workspace }}/apecloud-cd/.github/utils/utils.sh --type 41 --test-result "${TEST_RESULT_ALL}")
+          
+          remove_ansi_script="$RUNNER_TEMP/remove_ansi.py"
+          wget -O "${remove_ansi_script}" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/remove_ansi.py"
+          TEST_RESULT_ALL=$(python3 "${remove_ansi_script}" --ansi-str "$TEST_RESULT_ALL")
+          
+          
+          utils_script="$RUNNER_TEMP/utils_cd.sh"
+          wget -O "${utils_script}" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/utils_cd.sh"
+          TEST_RESULT=$(bash "${utils_script}" --type 41 --test-result "${TEST_RESULT_ALL}")
           echo "test result total:${TEST_RESULT}"
           
           if [[ -z "$TEST_RESULT" ]]; then
               TEST_RESULT="$(cat ${test_file_log_path} | (egrep 'SUCCESS!|FAIL!' | grep -- '--' || true) | tail -n 1)"
-              TEST_RESULT=$(python3 ${{ github.workspace }}/apecloud-cd/.github/utils/remove_ansi.py --ansi-str "$TEST_RESULT")
+              TEST_RESULT=$(python3 "${remove_ansi_script}" --ansi-str "$TEST_RESULT")
               echo "test result remove ansi:${TEST_RESULT}"
           fi
           
@@ -646,10 +560,14 @@ jobs:
           file_log_tmp="test_result_tmp.log"
           test_file_log_tmp_path="${{ github.workspace }}/${file_log_tmp}"
           touch ${test_file_log_tmp_path}
-          E2E_TEST_RESULT_LOG=$(python3 ${{ github.workspace }}/apecloud-cd/.github/utils/remove_ansi_file.py ${test_file_log_path}) 
+          remove_ansi_file_script="$RUNNER_TEMP/remove_ansi_file.py"
+          wget -O "${remove_ansi_file_script}" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/remove_ansi_file.py"
+          E2E_TEST_RESULT_LOG=$(python3 "${remove_ansi_file_script}" ${test_file_log_path}) 
           echo "${E2E_TEST_RESULT_LOG}" > ${test_file_log_tmp_path}
           
-          ENGINE_SUMMARY=$(python3 test/report/parse_ginkgo.py summary2 ${test_file_log_tmp_path})
+          parse_ginkgo_script="$RUNNER_TEMP/parse_ginkgo.py"
+          wget -O "${parse_ginkgo_script}" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/parse_ginkgo.py"
+          ENGINE_SUMMARY=$(python3 "${parse_ginkgo_script}" summary2 ${test_file_log_tmp_path})
           TEST_JOB_INDEX="${{ matrix.test-job-index }}"
           case "${TEST_JOB_INDEX}" in
               01)
