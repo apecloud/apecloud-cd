@@ -254,7 +254,7 @@ jobs:
                   cmd="${cmd} --args '${{ inputs.test-args }} ${common_cmd}' "
               fi
           fi
-          echo "$cmd"
+          echo "Running kbcli pre-tests"
           eval "$cmd" | tee -a ${file_log}
           
           RANDOM_SUFFIX=""

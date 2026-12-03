@@ -94,7 +94,7 @@ jobs:
               cmd="${cmd} --current-version '${{ env.CUR_VERSION }}' "
           fi
         
-          echo "$cmd"
+          echo "Getting release version"
           RELEASE_VERSION=$(eval "$cmd")
           echo release-version=$RELEASE_VERSION >> $GITHUB_OUTPUT
           
