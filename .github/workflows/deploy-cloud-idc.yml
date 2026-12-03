@@ -9,20 +9,10 @@ on:
         required: false
         default: ''
       VERSION:
-        description: "The tag name of image"
+        description: "The cloud version of deploy"
         type: string
         required: false
         default: ''
-      REMOVE_PREFIX:
-        description: "Enable remove prefix v (default: true)"
-        type: boolean
-        required: false
-        default: true
-      APECD_REF:
-        description: "The branch name of apecloud-cd"
-        type: string
-        required: false
-        default: 'main'
       UPGRADE_ADDON:
         description: "Upgrade addon (default: false)"
         type: boolean
@@ -33,38 +23,11 @@ on:
         type: string
         required: false
         default: ''
-  workflow_call:
-    inputs:
-      CLOUD_ENV_NAME:
-        description: "The cloud env name of deploy"
-        type: string
-        required: false
-        default: ''
-      VERSION:
-        description: "The tag name of image"
-        type: string
-        required: false
-        default: ''
-      REMOVE_PREFIX:
-        description: "Enable remove prefix v (default: true)"
-        type: boolean
-        required: false
-        default: true
       APECD_REF:
         description: "The branch name of apecloud-cd"
         type: string
         required: false
         default: 'main'
-      UPGRADE_ADDON:
-        description: "Upgrade addon (default: false)"
-        type: boolean
-        required: false
-        default: false
-      UPGRADE_ADDON_EXTRA_ENV:
-        description: "The cloud env name of upgrade addon extra"
-        type: string
-        required: false
-        default: ''
 
 
 run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.UPGRADE_ADDON }} ${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}
@@ -94,20 +57,9 @@ jobs:
     runs-on: [ self-hosted, idc-e2e ]
     timeout-minutes: 60
     outputs:
-      tag-name: ${{ steps.get_tag_name.outputs.tag_name }}
       cloud-env-name: ${{ steps.cloud_env.outputs.cloud_env_name }}
       content-result: ${{ steps.deploy_result.outputs.content_result }}
     steps:
-      - name: remove v prefix
-        id: get_tag_name
-        shell: bash
-        run: |
-          tag_name="${{ inputs.VERSION }}"
-          if [[ "$tag_name" == "v"* && "${{ inputs.REMOVE_PREFIX }}" == "true" ]]; then
-              tag_name="${tag_name/v/}"
-          fi
-          echo tag_name=$tag_name >> $GITHUB_OUTPUT
-
       - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
         run: |
@@ -223,10 +175,10 @@ jobs:
     uses: ./.github/workflows/feishui-message.yml
     with:
       TYPE: "2"
-      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ needs.deploy-cloud.outputs.tag-name }} ${{ needs.deploy-cloud.outputs.content-result }}"
+      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ inputs.VERSION }} ${{ needs.deploy-cloud.outputs.content-result }}"
       WAIT_TIME: 60
       BOT_TYPE: "specify"
-      BOT_WEBHOOK: "${{ vars.REPORT_BOT_WEBHOOK }}"
+      BOT_WEBHOOK: "${{ vars.CICD_WEBHOOK }}"
       APECD_REF: ${{ inputs.APECD_REF }}
     secrets: inherit
 
