@@ -93,7 +93,7 @@ jobs:
         run: |
           run_file_log="$RUNNER_TEMP/run_deploy_result.log"
           deploy_script="$RUNNER_TEMP/test_cloud_deploy.sh"
-          wget -O "$deploy_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh'
+          wget -O "$deploy_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh"
           bash "$deploy_script" \
               --release-version "$RELEASE_VERSION" \
               --env "$CLOUD_ENV_NAME" | tee "$run_file_log"
@@ -219,7 +219,7 @@ jobs:
         run: |
           addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
           manifests_file="$RUNNER_TEMP/manifests.yaml"
-          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
           wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
           bash "$addon_script" "$manifests_file"
 
@@ -260,6 +260,6 @@ jobs:
         run: |
           addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
           manifests_file="$RUNNER_TEMP/manifests.yaml"
-          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
           wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
           bash "$addon_script" "$manifests_file"
