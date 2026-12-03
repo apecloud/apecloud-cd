@@ -67,7 +67,7 @@ on:
         default: ''
 
 
-run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.UPGRADE_ADDON }}
+run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.UPGRADE_ADDON }} ${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}
 
 
 env:
