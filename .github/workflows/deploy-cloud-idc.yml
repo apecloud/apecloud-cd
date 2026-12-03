@@ -1,0 +1,313 @@
+name: Deploy Cloud IDC
+
+on:
+  workflow_dispatch:
+    inputs:
+      CLOUD_ENV_NAME:
+        description: "The cloud env name of deploy"
+        type: string
+        required: false
+        default: ''
+      VERSION:
+        description: "The tag name of image"
+        type: string
+        required: false
+        default: ''
+      REMOVE_PREFIX:
+        description: "Enable remove prefix v (default: true)"
+        type: boolean
+        required: false
+        default: true
+      APECD_REF:
+        description: "The branch name of apecloud-cd"
+        type: string
+        required: false
+        default: 'main'
+      UPGRADE_ADDON:
+        description: "Upgrade addon (default: false)"
+        type: boolean
+        required: false
+        default: false
+      UPGRADE_ADDON_EXTRA_ENV:
+        description: "The cloud env name of upgrade addon extra"
+        type: string
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      CLOUD_ENV_NAME:
+        description: "The cloud env name of deploy"
+        type: string
+        required: false
+        default: ''
+      VERSION:
+        description: "The tag name of image"
+        type: string
+        required: false
+        default: ''
+      REMOVE_PREFIX:
+        description: "Enable remove prefix v (default: true)"
+        type: boolean
+        required: false
+        default: true
+      APECD_REF:
+        description: "The branch name of apecloud-cd"
+        type: string
+        required: false
+        default: 'main'
+      UPGRADE_ADDON:
+        description: "Upgrade addon (default: false)"
+        type: boolean
+        required: false
+        default: false
+      UPGRADE_ADDON_EXTRA_ENV:
+        description: "The cloud env name of upgrade addon extra"
+        type: string
+        required: false
+        default: ''
+
+
+run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.UPGRADE_ADDON }} ${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}
+
+
+env:
+  IDC_KUBECONFIG: ${{ secrets.IDC_KUBECONFIG }}
+  IDC_KUBECONFIG_1: ${{ secrets.IDC_KUBECONFIG_1 }}
+  IDC_KUBECONFIG_2: ${{ secrets.IDC_KUBECONFIG_2 }}
+  IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
+  CLOUD_ENV_NAME: ${{ inputs.CLOUD_ENV_NAME }}
+  RELEASE_VERSION: ${{ inputs.VERSION }}
+  DEPLOY_RESULT: 0
+  JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
+  JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
+  CHART_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
+  OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
+  OSS_BUCKET: "kubeblocks-oss"
+  OSS_BUCKET_2: "apecloud-oss"
+
+
+jobs:
+  deploy-cloud:
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: [ self-hosted, idc-e2e ]
+    timeout-minutes: 60
+    outputs:
+      tag-name: ${{ steps.get_tag_name.outputs.tag_name }}
+      cloud-env-name: ${{ steps.cloud_env.outputs.cloud_env_name }}
+      content-result: ${{ steps.deploy_result.outputs.content_result }}
+    steps:
+      - name: remove v prefix
+        id: get_tag_name
+        shell: bash
+        run: |
+          tag_name="${{ inputs.VERSION }}"
+          if [[ "$tag_name" == "v"* && "${{ inputs.REMOVE_PREFIX }}" == "true" ]]; then
+              tag_name="${tag_name/v/}"
+          fi
+          echo tag_name=$tag_name >> $GITHUB_OUTPUT
+
+      - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
+        id: cloud_env
+        run: |
+          mkdir -p $HOME/.kube
+          touch $HOME/.kube/config
+          CLOUD_ENV_NAME="${{ inputs.CLOUD_ENV_NAME }}"
+          echo 'CLOUD_ENV_NAME='${CLOUD_ENV_NAME} >> $GITHUB_ENV
+          echo 'cloud_env_name='${CLOUD_ENV_NAME} >> $GITHUB_OUTPUT
+          case "$CLOUD_ENV_NAME" in
+              idc)
+                  echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
+              ;;
+              idc1)
+                  echo '${{ env.IDC_KUBECONFIG_1 }}' > $HOME/.kube/config
+              ;;
+              idc2)
+                  echo '${{ env.IDC_KUBECONFIG_2 }}' > $HOME/.kube/config
+              ;;
+              idc4)
+                  echo '${{ env.IDC_KUBECONFIG_4 }}' > $HOME/.kube/config
+              ;;
+              *)
+                  echo "CLOUD_ENV_NAME not found"
+                  exit 1
+              ;;
+          esac
+          chmod 600 $HOME/.kube/config
+
+      - name: Create Deploy Pod
+        shell: bash
+        run: |
+          run_file_log="$RUNNER_TEMP/run_deploy_result.log"
+          deploy_script="$RUNNER_TEMP/test_cloud_deploy.sh"
+          wget -O "$deploy_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh'
+          bash "$deploy_script" \
+              --release-version "$RELEASE_VERSION" \
+              --env "$CLOUD_ENV_NAME" | tee "$run_file_log"
+
+          CLOUD_DEPLOY_POD_NAME="$(cat "$run_file_log" | (grep '\[CLOUD-DEPLOY-POD-NAME\]' || true) )"
+          if [[ -n "${CLOUD_DEPLOY_POD_NAME}" && "$CLOUD_DEPLOY_POD_NAME" == "[CLOUD-DEPLOY-POD-NAME]"* ]]; then
+              CLOUD_DEPLOY_POD_NAME=${CLOUD_DEPLOY_POD_NAME#*"[CLOUD-DEPLOY-POD-NAME]"}
+          fi
+          echo CLOUD_DEPLOY_POD_NAME="$CLOUD_DEPLOY_POD_NAME" >> $GITHUB_ENV
+
+      - name: Waiting for Cloud Deploy Pod to be Completed
+        run: |
+          set +e
+          set -o nounset
+          sleep 2
+          while true; do
+              if kubectl get pods -n kb-cloud | grep "${CLOUD_DEPLOY_POD_NAME}" | egrep "Completed|Error" ; then
+                  echo "Cloud Deploy is Done"
+
+                  set +e
+                  set -o nounset
+                  for i in $(seq 1 10); do
+                      kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME}
+                      log_ret=$?
+                      if [[ $log_ret -eq 0 ]]; then
+                          break
+                      fi
+                      sleep 1
+                  done
+
+                  pod_phase=$(kubectl get pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} -o jsonpath='{.status.phase}')
+                  pod_status=$(kubectl get pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} | (grep "${CLOUD_DEPLOY_POD_NAME}" || true))
+          
+                  if [[ "$pod_phase" == "Succeeded" || "${pod_status}" == *"Completed"* ]]; then
+                      DEPLOY_RESULT=1
+                      echo "DEPLOY_RESULT:${DEPLOY_RESULT}"
+                      echo DEPLOY_RESULT=${DEPLOY_RESULT} >> $GITHUB_ENV
+                  else
+                      echo "Cloud Deploy failed, last logs:"
+                      echo "==================== pod ${CLOUD_DEPLOY_POD_NAME} logs ===================="
+                      kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --tail=100 || true
+                      echo ""
+                  fi
+
+                  for i in $(seq 1 10); do
+                      kubectl delete pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --force
+                      delete_ret=$?
+                      if [[ $delete_ret -eq 0 ]]; then
+                          break
+                      fi
+                      sleep 1
+                  done
+                  set -e
+
+                  [[ "${DEPLOY_RESULT}" == "1" ]] || exit 1
+
+                  break
+              fi
+              if kubectl get pods -n kb-cloud | grep "${CLOUD_DEPLOY_POD_NAME}" | egrep "Running|Error" ; then
+                  kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --tail=5
+              else
+                  echo "Waiting for Cloud Deploy Pod to be Completed..."
+              fi
+              sleep 1
+          done
+
+      - name: deploy result
+        if: ${{ always() }}
+        id: deploy_result
+        run: |
+          CONTENT="error"
+          if [[ "${DEPLOY_RESULT}" == "1" ]]; then
+              CONTENT="success"
+          fi
+          echo 'content_result='$CONTENT >> $GITHUB_OUTPUT
+
+  send-message:
+    needs: [ deploy-cloud ]
+    uses: ./.github/workflows/feishui-message.yml
+    with:
+      TYPE: "2"
+      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ needs.deploy-cloud.outputs.tag-name }} ${{ needs.deploy-cloud.outputs.content-result }}"
+      WAIT_TIME: 60
+      BOT_TYPE: "specify"
+      BOT_WEBHOOK: "${{ vars.REPORT_BOT_WEBHOOK }}"
+      APECD_REF: ${{ inputs.APECD_REF }}
+    secrets: inherit
+
+  upgrade-addon:
+    if: ${{ inputs.UPGRADE_ADDON }}
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: [ self-hosted, idc-e2e ]
+    timeout-minutes: 60
+    steps:
+      - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
+        run: |
+          mkdir -p $HOME/.kube
+          touch $HOME/.kube/config
+          CLOUD_ENV_NAME="${{ inputs.CLOUD_ENV_NAME }}"
+          case "$CLOUD_ENV_NAME" in
+              idc)
+                  echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
+              ;;
+              idc1)
+                  echo '${{ env.IDC_KUBECONFIG_1 }}' > $HOME/.kube/config
+              ;;
+              idc2)
+                  echo '${{ env.IDC_KUBECONFIG_2 }}' > $HOME/.kube/config
+              ;;
+              idc4)
+                  echo '${{ env.IDC_KUBECONFIG_4 }}' > $HOME/.kube/config
+              ;;
+              *)
+                  echo "CLOUD_ENV_NAME not found"
+                  exit 1
+              ;;
+          esac
+          chmod 600 $HOME/.kube/config
+
+      - name: Upgrade Addon
+        run: |
+          addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
+          manifests_file="$RUNNER_TEMP/manifests.yaml"
+          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          bash "$addon_script" "$manifests_file"
+
+  upgrade-addon-extra:
+    if: ${{ inputs.UPGRADE_ADDON && inputs.UPGRADE_ADDON_EXTRA_ENV != '' }}
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: [ self-hosted, idc-e2e ]
+    timeout-minutes: 60
+    steps:
+      - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
+        run: |
+          mkdir -p $HOME/.kube
+          touch $HOME/.kube/config
+          CLOUD_ENV_NAME="${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}"
+          case "$CLOUD_ENV_NAME" in
+              idc)
+                  echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
+              ;;
+              idc1)
+                  echo '${{ env.IDC_KUBECONFIG_1 }}' > $HOME/.kube/config
+              ;;
+              idc2)
+                  echo '${{ env.IDC_KUBECONFIG_2 }}' > $HOME/.kube/config
+              ;;
+              idc4)
+                  echo '${{ env.IDC_KUBECONFIG_4 }}' > $HOME/.kube/config
+              ;;
+              *)
+                  echo "CLOUD_ENV_NAME not found"
+                  exit 1
+              ;;
+          esac
+          chmod 600 $HOME/.kube/config
+
+      - name: Upgrade Addon
+        run: |
+          addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
+          manifests_file="$RUNNER_TEMP/manifests.yaml"
+          wget -O "$addon_script" 'https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh'
+          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          bash "$addon_script" "$manifests_file"
