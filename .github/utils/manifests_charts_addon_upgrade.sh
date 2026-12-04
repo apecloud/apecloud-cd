@@ -14,16 +14,45 @@ add_chart_repo() {
     helm repo update ${KB_ENT_REPO_NAME}
 }
 
+helm_list_with_retry() {
+    # helm list occasionally fails with transient stream errors (e.g. timeout
+    # when reading response body). Retry a few times and return non-zero if all
+    # attempts fail, so callers never treat a failed query as an empty list.
+    local max_retry=5
+    local retry=0
+    local output=""
+    while [[ $retry -lt $max_retry ]]; do
+        if output=$(helm list -n kb-system --all "$@" 2>&1); then
+            echo "${output}"
+            return 0
+        fi
+        retry=$((retry + 1))
+        echo "helm list failed (attempt ${retry}/${max_retry}), retry in 5s..." >&2
+        echo "${output}" >&2
+        sleep 5
+    done
+    echo "$(tput -T xterm setaf 1)::error title=helm list failed after ${max_retry} retries $(tput -T xterm sgr0)" >&2
+    return 1
+}
+
 get_helm_release_status() {
     local release_name=$1
-    helm list -n kb-system --all --filter "^${release_name}$" --output json 2>/dev/null | yq e '.[0].status // "unknown"' -
+    local list_output=""
+    if ! list_output=$(helm_list_with_retry --filter "^${release_name}$" --output json); then
+        echo "unknown"
+        return 1
+    fi
+    echo "${list_output}" | yq e '.[0].status // "unknown"' -
 }
 
 rollback_abnormal_release() {
     local release_name=$1
     local release_status
-    release_status=$(get_helm_release_status "${release_name}")
-    if [[ -z "${release_status}" || "${release_status}" == "deployed" ]]; then
+    if ! release_status=$(get_helm_release_status "${release_name}"); then
+        echo "$(tput -T xterm setaf 1)::error title=failed to query release ${release_name} status, skip rollback to avoid rolling back a healthy release $(tput -T xterm sgr0)"
+        return 1
+    fi
+    if [[ -z "${release_status}" || "${release_status}" == "deployed" || "${release_status}" == "unknown" ]]; then
         return 0
     fi
 
@@ -51,7 +80,12 @@ upgrade_charts_addon() {
     fi
 
     upgrade_flag=0
-    deploy_addons=$(helm list -n kb-system --all | (grep "kb-addon-" || true) | awk '$8 != "uninstalled" && $8 != "superseded" {print $1}')
+    local list_output=""
+    if ! list_output=$(helm_list_with_retry); then
+        echo "$(tput -T xterm setaf 1)::error title=failed to list deployed addons, abort upgrade to avoid silently skipping all addons $(tput -T xterm sgr0)"
+        exit 1
+    fi
+    deploy_addons=$(echo "${list_output}" | (grep "kb-addon-" || true) | awk '$8 != "uninstalled" && $8 != "superseded" {print $1}')
     charts_name=$(yq e "to_entries|map(.key)|.[]"  ${MANIFESTS_FILE})
     kubeblocks_version="$(helm get metadata -n kb-system kubeblocks | (grep "VERSION:" | grep -v "APP_VERSION:" || true ) | awk '{print $2}')"
     for chart_name in $(echo "$charts_name"); do
