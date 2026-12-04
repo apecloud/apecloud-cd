@@ -219,26 +219,3 @@ jobs:
       WAIT_TIME: 60
       APECD_REF: ${{ inputs.APECD_REF }}
     secrets: inherit
-
-  trigger-deploy-idc:
-    needs: [ deploy-cloud ]
-    if: ${{ needs.deploy-cloud .outputs.skip-deploy == '1' }}
-    uses: ./.github/workflows/trigger-workflow.yml
-    with:
-      GITHUB_REPO: "apecloud/apecloud-cd"
-      BRANCH_NAME: "${{ inputs.APECD_REF }}"
-      WORKFLOW_ID: "deploy-cloud-idc.yml"
-      APECD_REF: "${{ inputs.APECD_REF }}"
-      EXTRA_ARGS: "VERSION=${{ inputs.VERSION }}#CLOUD_ENV_NAME=${{ inputs.CLOUD_ENV_NAME }}#UPGRADE_ADDON=true#UPGRADE_ADDON_EXTRA_ENV=${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}"
-    secrets: inherit
-
-  trigger-deploy-vke:
-    if: ${{ (startsWith(inputs.VERSION, 'v2.2') || startsWith(inputs.VERSION, 'v2.3')) && startsWith(inputs.CLOUD_ENV_NAME, 'idc') }}
-    uses: ./.github/workflows/trigger-workflow.yml
-    with:
-      GITHUB_REPO: "apecloud/apecloud-cd"
-      BRANCH_NAME: "${{ inputs.APECD_REF }}"
-      WORKFLOW_ID: "deploy-cloud-2.yml"
-      APECD_REF: "${{ inputs.APECD_REF }}"
-      EXTRA_ARGS: "VERSION=${{ inputs.VERSION }}#CLOUD_ENV_NAME=vke${{ startsWith(inputs.VERSION, 'v2.2') && '22' || '23' }}#UPGRADE_ADDON=true"
-    secrets: inherit
