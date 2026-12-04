@@ -1,7 +1,7 @@
 name: Cloud E2E Engine
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       TEST_ENGINES:
         description: "The specify version of GO (e.g. mysql,postgresql,redis)"
@@ -63,7 +63,7 @@ env:
 
 jobs:
   get-test-engine:
-    runs-on: ubuntu-latest
+    runs-on: [ self-hosted, kubeblocks ]
     outputs:
       test-engines: ${{ steps.get_test_engine.outputs.test-engines }}
       test-engines-all: ${{ steps.get_test_engine.outputs.test-engines-all }}
@@ -615,7 +615,7 @@ jobs:
 
   send-message:
     needs: [ get-test-engine, e2e-engine-test ]
-    runs-on: ubuntu-latest
+    runs-on: [ self-hosted, kubeblocks ]
     if: ${{ always() }}
     steps:
       - name: Checkout apecloud-cd Code
