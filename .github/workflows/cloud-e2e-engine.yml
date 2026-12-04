@@ -180,6 +180,7 @@ jobs:
   e2e-engine-run:
     if: ${{ always() }}
     needs: [ get-test-engine, e2e-cluster-clear ]
+    runs-on: [ self-hosted, idc-e2e ]
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -199,7 +200,6 @@ jobs:
       check-completed-5: ${{ steps.wait_cloud_e2e.outputs.check-completed-5 }}
       check-completed-6: ${{ steps.wait_cloud_e2e.outputs.check-completed-6 }}
       check-completed-7: ${{ steps.wait_cloud_e2e.outputs.check-completed-7 }}
-    runs-on: [ self-hosted, idc-e2e ]
     steps:
       - name: Configure ACK Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
@@ -375,6 +375,7 @@ jobs:
     needs: [ get-test-engine, e2e-engine-run ]
     if: ${{ always() }}
     name: ${{ matrix.test-engine }}
+    runs-on: [ self-hosted, idc-e2e ]
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -394,7 +395,6 @@ jobs:
       test-summary-5: ${{ steps.get_test_result.outputs.test-summary-5 }}
       test-summary-6: ${{ steps.get_test_result.outputs.test-summary-6 }}
       test-summary-7: ${{ steps.get_test_result.outputs.test-summary-7 }}
-    runs-on: [ self-hosted, idc-e2e ]
     steps:
       - name: Configure ACK Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
@@ -623,6 +623,9 @@ jobs:
         with:
           repository: apecloud/apecloud-cd
           ref: ${{ inputs.APECD_REF }}
+
+      - name: Install notification dependencies
+        run: python3 -m pip install requests
 
       - name: send test result message
         run: |
