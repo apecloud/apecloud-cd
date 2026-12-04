@@ -9,7 +9,7 @@ on:
         required: false
         default: ''
       VERSION:
-        description: "The tag name of image"
+        description: "The cloud version of deploy"
         type: string
         required: false
         default: ''
@@ -18,11 +18,6 @@ on:
         type: string
         required: false
         default: 'v1.28.3'
-      REMOVE_PREFIX:
-        description: "Enable remove prefix v (default: true)"
-        type: boolean
-        required: false
-        default: true
       APECD_REF:
         description: "The branch name of apecloud-cd"
         type: string
@@ -42,14 +37,9 @@ on:
 
 env:
   ACK_KUBECONFIG_DEV: ${{ secrets.ACK_KUBECONFIG_DEV }}
-  VKE_KUBECONFIG: ${{ secrets.VKE_KUBECONFIG }}
-  VKE_KUBECONFIG_22: ${{ secrets.VKE_KUBECONFIG_22 }}
-  VKE_KUBECONFIG_23: ${{ secrets.VKE_KUBECONFIG_23 }}
   GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
   CLOUD_ENV_NAME: ${{ inputs.CLOUD_ENV_NAME }}
-  RELEASE_VERSION: ${{ inputs.VERSION }}
   DEPLOY_RESULT: 0
-  HELM_VERSION: "v3.16.3"
   JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
   JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
   CHART_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
@@ -63,7 +53,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
-      tag-name: ${{ steps.get_tag_name.outputs.tag_name }}
       cloud-env-name: ${{ steps.cloud_env.outputs.cloud_env_name }}
       content-result: ${{ steps.deploy_result.outputs.content_result }}
       skip-deploy: ${{ steps.cloud_env.outputs.skip_deploy }}
@@ -79,16 +68,6 @@ jobs:
         with:
           version: "${{ inputs.KUBECTL_VERSION }}"
 
-      - name: remove v prefix
-        id: get_tag_name
-        shell: bash
-        run: |
-          tag_name="${{ inputs.VERSION }}"
-          if [[ "$tag_name" == "v"* && "${{ inputs.REMOVE_PREFIX }}" == "true" ]]; then
-              tag_name="${tag_name/v/}"
-          fi
-          echo tag_name=$tag_name >> $GITHUB_OUTPUT
-
       - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
         run: |
@@ -99,24 +78,12 @@ jobs:
           echo 'CLOUD_ENV_NAME='${CLOUD_ENV_NAME} >> $GITHUB_ENV
           echo 'cloud_env_name='${CLOUD_ENV_NAME} >> $GITHUB_OUTPUT
           case "$CLOUD_ENV_NAME" in
-              idc*)
-                  SKIP_DEPLOY=1
-                  echo '' > $HOME/.kube/config
-              ;;
               dev)
                   echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
               ;;
-              vke)
-                  echo '${{ env.VKE_KUBECONFIG }}' > $HOME/.kube/config
-              ;;
-              vke22)
-                  echo '${{ env.VKE_KUBECONFIG_22 }}' > $HOME/.kube/config
-              ;;
-              vke23)
-                  echo '${{ env.VKE_KUBECONFIG_23 }}' > $HOME/.kube/config
-              ;;
               *)
-                  echo '${{ env.ACK_KUBECONFIG }}' > $HOME/.kube/config
+                  SKIP_DEPLOY=1
+                  echo '' > $HOME/.kube/config
               ;;
           esac
           echo "SKIP_DEPLOY:${SKIP_DEPLOY}"
@@ -215,7 +182,7 @@ jobs:
     uses: ./.github/workflows/feishui-message.yml
     with:
       TYPE: "2"
-      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ needs.deploy-cloud.outputs.tag-name }} ${{ needs.deploy-cloud.outputs.content-result }}"
+      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ inputs.VERSION }} ${{ needs.deploy-cloud.outputs.content-result }}"
       WAIT_TIME: 60
       APECD_REF: ${{ inputs.APECD_REF }}
     secrets: inherit

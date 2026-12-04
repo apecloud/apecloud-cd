@@ -9,7 +9,7 @@ on:
         required: false
         default: ''
       VERSION:
-        description: "The tag name of image"
+        description: "The cloud version of deploy"
         type: string
         required: false
         default: ''
@@ -18,11 +18,6 @@ on:
         type: string
         required: false
         default: 'v1.28.3'
-      REMOVE_PREFIX:
-        description: "Enable remove prefix v (default: true)"
-        type: boolean
-        required: false
-        default: true
       APECD_REF:
         description: "The branch name of apecloud-cd"
         type: string
@@ -50,11 +45,6 @@ on:
         type: string
         required: false
         default: 'v1.28.3'
-      REMOVE_PREFIX:
-        description: "Enable remove prefix v (default: true)"
-        type: boolean
-        required: false
-        default: true
       APECD_REF:
         description: "The branch name of apecloud-cd"
         type: string
@@ -71,11 +61,6 @@ run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.U
 
 
 env:
-  ACK_KUBECONFIG_DEV: ${{ secrets.ACK_KUBECONFIG_DEV }}
-  IDC_KUBECONFIG: ${{ secrets.IDC_KUBECONFIG }}
-  IDC_KUBECONFIG_1: ${{ secrets.IDC_KUBECONFIG_1 }}
-  IDC_KUBECONFIG_2: ${{ secrets.IDC_KUBECONFIG_2 }}
-  IDC_KUBECONFIG_4: ${{ secrets.IDC_KUBECONFIG_4 }}
   VKE_KUBECONFIG: ${{ secrets.VKE_KUBECONFIG }}
   VKE_KUBECONFIG_22: ${{ secrets.VKE_KUBECONFIG_22 }}
   VKE_KUBECONFIG_23: ${{ secrets.VKE_KUBECONFIG_23 }}
@@ -91,14 +76,12 @@ env:
 
 jobs:
   deploy-cloud:
-    if: ${{ startsWith(inputs.VERSION, 'v2.2') || startsWith(inputs.VERSION, 'v2.3') }}
     permissions:
       contents: 'read'
       id-token: 'write'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
-      tag-name: ${{ steps.get_tag_name.outputs.tag_name }}
       cloud-env-name: ${{ steps.cloud_env.outputs.cloud_env_name }}
       content-result: ${{ steps.deploy_result.outputs.content_result }}
     steps:
@@ -113,16 +96,6 @@ jobs:
         with:
           version: "${{ inputs.KUBECTL_VERSION }}"
 
-      - name: remove v prefix
-        id: get_tag_name
-        shell: bash
-        run: |
-          tag_name="${{ inputs.VERSION }}"
-          if [[ "$tag_name" == "v"* && "${{ inputs.REMOVE_PREFIX }}" == "true" ]]; then
-              tag_name="${tag_name/v/}"
-          fi
-          echo tag_name=$tag_name >> $GITHUB_OUTPUT
-
       - name: Configure Context ${{ inputs.CLOUD_ENV_NAME }}
         id: cloud_env
         run: |
@@ -132,21 +105,6 @@ jobs:
           echo 'CLOUD_ENV_NAME='${CLOUD_ENV_NAME} >> $GITHUB_ENV
           echo 'cloud_env_name='${CLOUD_ENV_NAME} >> $GITHUB_OUTPUT
           case "$CLOUD_ENV_NAME" in
-              dev)
-                  echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
-              ;;
-              idc)
-                  echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
-              ;;
-              idc1)
-                  echo '${{ env.IDC_KUBECONFIG_1 }}' > $HOME/.kube/config
-              ;;
-              idc2)
-                  echo '${{ env.IDC_KUBECONFIG_2 }}' > $HOME/.kube/config
-              ;;
-              idc4)
-                  echo '${{ env.IDC_KUBECONFIG_4 }}' > $HOME/.kube/config
-              ;;
               vke)
                   echo '${{ env.VKE_KUBECONFIG }}' > $HOME/.kube/config
               ;;
@@ -157,7 +115,8 @@ jobs:
                   echo '${{ env.VKE_KUBECONFIG_23 }}' > $HOME/.kube/config
               ;;
               *)
-                  echo '${{ env.ACK_KUBECONFIG }}' > $HOME/.kube/config
+                  echo "CLOUD_ENV_NAME not exists"
+                  exit 1
               ;;
           esac
           chmod 600 $HOME/.kube/config
@@ -252,7 +211,7 @@ jobs:
     uses: ./.github/workflows/feishui-message.yml
     with:
       TYPE: "2"
-      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ needs.deploy-cloud.outputs.tag-name }} ${{ needs.deploy-cloud.outputs.content-result }}"
+      CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ inputs.VERSION }} ${{ needs.deploy-cloud.outputs.content-result }}"
       WAIT_TIME: 60
       BOT_TYPE: "specify"
       BOT_WEBHOOK: "${{ vars.CLOUD_DEPLOY_BOT_WEBHOOK }}"
@@ -260,7 +219,7 @@ jobs:
     secrets: inherit
 
   upgrade-addon:
-    if: ${{ inputs.UPGRADE_ADDON && (startsWith(inputs.VERSION, 'v2.2') || startsWith(inputs.VERSION, 'v2.3')) }}
+    if: ${{ inputs.UPGRADE_ADDON }}
     permissions:
       contents: 'read'
       id-token: 'write'
@@ -296,21 +255,6 @@ jobs:
           touch $HOME/.kube/config
           CLOUD_ENV_NAME="${{ inputs.CLOUD_ENV_NAME }}"
           case "$CLOUD_ENV_NAME" in
-              dev)
-                  echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
-              ;;
-              idc)
-                  echo '${{ env.IDC_KUBECONFIG }}' > $HOME/.kube/config
-              ;;
-              idc1)
-                  echo '${{ env.IDC_KUBECONFIG_1 }}' > $HOME/.kube/config
-              ;;
-              idc2)
-                  echo '${{ env.IDC_KUBECONFIG_2 }}' > $HOME/.kube/config
-              ;;
-              idc4)
-                  echo '${{ env.IDC_KUBECONFIG_4 }}' > $HOME/.kube/config
-              ;;
               vke)
                   echo '${{ env.VKE_KUBECONFIG }}' > $HOME/.kube/config
               ;;
@@ -321,7 +265,8 @@ jobs:
                   echo '${{ env.VKE_KUBECONFIG_23 }}' > $HOME/.kube/config
               ;;
               *)
-                  echo '${{ env.ACK_KUBECONFIG }}' > $HOME/.kube/config
+                  echo "CLOUD_ENV_NAME not exists"
+                  exit 1
               ;;
           esac
           chmod 600 $HOME/.kube/config
