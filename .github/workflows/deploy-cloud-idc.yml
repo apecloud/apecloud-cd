@@ -28,6 +28,33 @@ on:
         type: string
         required: false
         default: 'main'
+  workflow_call:
+    inputs:
+      CLOUD_ENV_NAME:
+        description: "The cloud env name of deploy"
+        type: string
+        required: false
+        default: ''
+      VERSION:
+        description: "The cloud version of deploy"
+        type: string
+        required: false
+        default: ''
+      UPGRADE_ADDON:
+        description: "Upgrade addon (default: false)"
+        type: boolean
+        required: false
+        default: false
+      UPGRADE_ADDON_EXTRA_ENV:
+        description: "The cloud env name of upgrade addon extra"
+        type: string
+        required: false
+        default: ''
+      APECD_REF:
+        description: "The branch name of apecloud-cd"
+        type: string
+        required: false
+        default: 'main'
 
 
 run-name: deploy ${{ inputs.CLOUD_ENV_NAME }} ${{ inputs.VERSION }} ${{ inputs.UPGRADE_ADDON }} ${{ inputs.UPGRADE_ADDON_EXTRA_ENV }}
