@@ -212,7 +212,7 @@ jobs:
     with:
       TYPE: "2"
       CONTENT: "deploy ${{ needs.deploy-cloud.outputs.cloud-env-name }} release ${{ inputs.VERSION }} ${{ needs.deploy-cloud.outputs.content-result }}"
-      WAIT_TIME: 60
+      WAIT_TIME: 30
       BOT_TYPE: "specify"
       BOT_WEBHOOK: "${{ vars.CLOUD_DEPLOY_BOT_WEBHOOK }}"
       APECD_REF: ${{ inputs.APECD_REF }}
