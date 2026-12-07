@@ -538,8 +538,24 @@ def parse_click_full_results(text):
     Supports legacy TC- reports, modern Playwright ✅❌ logs, inline_save warnings,
     benchmark failures, and generic error lines. Never misses a failure when failed > 0.
     """
+    # Specs use UI labels while summaries and report headers use raw mode names.
+    display_aliases = {
+        ("kafka", "zookeeper模式"): "withZookeeper-10",
+        ("rustfs", "分布式"): "cluster",
+    }
+    def result_key(engine, mode, version):
+        engine = _engine_name(engine)
+        mode = display_aliases.get((engine, mode.casefold()), _mode_alias(mode))
+        return engine, mode, version.removeprefix("v")
+
+    specs = {}
+    for label in parse_click_engines(text).split(";"):
+        if "|" in label:
+            name, status = label.split("|", 1)
+            engine, mode, version = _label_parts(name)
+            specs[result_key(engine, mode, version)] = (mode, version, status)
+
     summaries = {}
-    order = []
     first_failed = {}
     first_skipped = {}
     engine_skip_reasons = {}
@@ -569,7 +585,7 @@ def parse_click_full_results(text):
             if mode_version:
                 version = mode_version.group(1)
                 mode = mode[:mode_version.start()].rstrip("/")
-            key = (summary_engine, _mode_alias(mode))
+            key = result_key(summary_engine, mode, version)
             summaries[key] = {
                 "total": int(total),
                 "passed": int(passed),
@@ -577,16 +593,13 @@ def parse_click_full_results(text):
                 "skipped": int(skipped),
                 "version": version,
             }
-            if key not in order:
-                order.append(key)
             current_report = None
-            last_engine_mode = key
             continue
 
         report = REPORT_HEADER_RE.match(line)
         if report:
             engine, mode, version, failed, broken = report.groups()
-            key = (_engine_name(engine), _mode_alias(mode))
+            key = result_key(engine, mode, version)
             if int(failed) + int(broken) == 0:
                 current_report = key
                 report_skip_reasons.setdefault(key, "")
@@ -596,10 +609,7 @@ def parse_click_full_results(text):
                 "version": version,
             })
             item["version"] = version
-            if key not in order:
-                order.append(key)
             current_report = key
-            last_engine_mode = key
             continue
 
         start = START_RE.match(line)
@@ -653,147 +663,45 @@ def parse_click_full_results(text):
             if failed_case and current_report not in first_failed:
                 first_failed[current_report] = failed_case[:80]
 
-    for label in parse_click_engines(text).split(";"):
-        if not label or "|" not in label:
-            continue
-        engine_mode, status = label.split("|", 1)
-        # Reuse one split for both log formats so Chinese display modes match
-        # their English aliases in summaries and failure-report headers.
-        engine, mode, version = _label_parts(engine_mode)
-        item = summaries.get((engine, _mode_alias(mode)))
-        if item is not None and version and not item.get("version"):
+    # Older summaries can omit the version. Attach them only when the mode
+    # has a single known version across specs, counts and report headers.
+    spec_versions_by_engine = {}
+    for (engine, _, _), (_, version, _) in specs.items():
+        if version:
+            spec_versions_by_engine.setdefault(engine, set()).add(version)
+    versions_by_mode = {}
+    for key in (*specs, *summaries, *report_skip_reasons):
+        if key[2]:
+            versions_by_mode.setdefault(key[:2], set()).add(key[2])
+
+    def resolve_version(key):
+        versions = versions_by_mode.get(key[:2], set())
+        if not key[2] and len(versions) == 1:
+            return (*key[:2], next(iter(versions)))
+        return key
+
+    records = {}
+    for key, item in summaries.items():
+        resolved = resolve_version(key)
+        previous = records.get(resolved)
+        if previous is None or item.get("total", 0) > previous.get("total", 0):
+            records[resolved] = item
+
+    for key, (mode, version, status) in specs.items():
+        item = records.setdefault(resolve_version(key), {})
+        item.update(mode=mode, status=status)
+        if version:
             item["version"] = version
-        if item and item.get("total"):
-            item["status"] = status
-            if version:
-                item["version"] = version
-            # An exact spec has authoritative counts; a later summary for the
-            # same engine/mode must not overwrite a different version's result.
-            item["total"] = -1
-        key = (engine, _mode_alias(mode))
-        item = summaries.setdefault(key, {
-            "total": 0, "passed": 0, "failed": 0, "skipped": 0,
-            "version": version,
-        })
-        item["version"] = version or item.get("version", "")
-        if not item.get("total") or item.get("total") == -1:
-            item["status"] = status
-        if key not in order:
-            order.append(key)
 
-    # Failed-only report headers do not necessarily carry an engine status row.
-    # Only synthesize a failure when a corresponding mode was actually reported.
-    for key in list(first_failed.keys()):
-        if key not in summaries:
-            summaries[key] = {"failed": 1}
-        elif not summaries[key].get("total") and summaries[key].get("failed", 0) == 0:
-            summaries[key]["failed"] = 1
-
-    # Preserve the display mode from the first matching spec. Report headers
-    # normally use aliases such as replication/standalone.
-    display_modes = {}
-    _spec_details = {}
-    for label in parse_click_engines(text).split(";"):
-        if not label or "|" not in label:
-            continue
-        engine_mode, status = label.split("|", 1)
-        engine, mode, version = _label_parts(engine_mode)
-        if mode and not re.search(r"\d+(?:\.\d+)+", mode):
-            display_modes.setdefault((engine, _mode_alias(mode)), mode)
-        _spec_details[(engine, _mode_alias(mode), version)] = {
-            "mode": mode,
-            "status": status,
-        }
-        if status == "[SKIPPED]":
-            reason = first_skipped.get((engine, "")) or engine_skip_reasons.get(engine)
-            if reason:
-                first_skipped[(engine, _mode_alias(mode))] = reason[:80]
-
-    # Spec rows are keyed by display modes (e.g. 分片集群) while detailed
-    # summaries use aliases (cluster). Share known versions inside each
-    # engine/mode identity before one of the duplicate keys is dropped.
-    by_identity = {}
-    for key in summaries:
-        by_identity.setdefault((key[0], _mode_alias(key[1])), []).append(key)
-    for keys in by_identity.values():
-        if len(keys) < 2:
-            continue
-        known = next(
-            (summaries[key].get("version") for key in keys if summaries[key].get("version")),
-            "",
-        )
-        if known:
-            for key in keys:
-                if not summaries[key].get("version"):
-                    summaries[key]["version"] = known
-
-    # Engine-level fallback: when the spec rows of an engine all report the
-    # same single version, that version applies to summary rows the mode
-    # aliases did not match (e.g. pulsar-enhanced-with-kb-zk, integrated).
-    spec_versions = {}
-    for (spec_engine, _spec_mode, spec_version), _detail in _spec_details.items():
-        if spec_version:
-            spec_versions.setdefault(spec_engine, set()).add(spec_version)
-    for key in summaries:
-        if summaries[key].get("version"):
-            continue
-        candidates = spec_versions.get(key[0], set())
-        if len(candidates) == 1:
-            summaries[key]["version"] = next(iter(candidates))
-
-    # Alias variants and repeated versions can create duplicate mode keys. Keep
-    # the row with actual case counts, otherwise the most recent mode result.
-    merged_order = []
-    merged_indices = {}
-    for key in order:
-        identity = (key[0], _mode_alias(key[1]))
-        if identity not in merged_indices:
-            merged_indices[identity] = len(merged_order)
-            merged_order.append(key)
-            continue
-        index = merged_indices[identity]
-        duplicate = merged_order[index]
-        duplicate_item = summaries[duplicate]
-        current_item = summaries[key]
-        current_total = current_item.get("total", 0)
-        duplicate_total = duplicate_item.get("total", 0)
-        spec = _spec_details.get((key[0], _mode_alias(key[1]), current_item.get("version", "")))
-        if spec and current_total == 0:
-            current_item["status"] = spec["status"]
-            current_item["version"] = current_item.get("version", "")
-            current_item["total"] = -1
-            current_total = -1
-        if current_total == -1:
-            merged_order[index] = key
-        elif current_total > 0 and duplicate_total <= 0:
-            merged_order[index] = key
-        elif duplicate_total <= 0 and current_total == 0:
-            current_spec = _spec_details.get((key[0], _mode_alias(key[1]), current_item.get("version", "")))
-            duplicate_spec = _spec_details.get((duplicate[0], _mode_alias(duplicate[1]), duplicate_item.get("version", "")))
-            if current_spec and not duplicate_spec:
-                merged_order[index] = key
-        elif duplicate_item.get("failed", 0) == 0 and current_item.get("failed", 0) > 0:
-            merged_order[index] = key
+    for key in first_failed:
+        item = records.setdefault(key, {})
+        if not item.get("total"):
+            item["failed"] = max(1, item.get("failed", 0))
 
     rows = []
-    # Detailed summaries may still contain a zero-count alias duplicate of a
-    # spec row. Keep the record with real case counts for each engine/mode,
-    # but never merge rows that ran against different versions (e.g. mariadb
-    # 10.6.15 vs 11.8.4 or kafka 3.3.2 vs 3.9.0).
-    detailed_best = {}
-    for key in merged_order:
-        item = summaries[key]
-        identity = (key[0], _mode_alias(key[1]), item.get("version", ""))
-        candidate = (item.get("total", 0), item.get("failed", 0), key)
-        if identity not in detailed_best or candidate[:2] > detailed_best[identity][:2]:
-            detailed_best[identity] = candidate
-    merged_order = [candidate[2] for candidate in detailed_best.values()]
-    merged_order.sort(key=lambda key: (_natural_key(key[0]), _mode_key(key[1])))
-    for key in merged_order:
-        engine, mode = key
-        item = summaries[key]
-        spec = _spec_details.get((engine, _mode_alias(mode), item.get("version", "")))
-        mode = spec["mode"] if spec else display_modes.get(key, mode)
+    for key, item in records.items():
+        engine, raw_mode, raw_version = key
+        mode = item.get("mode", raw_mode)
         status = item.get("status")
         if not status:
             status = "[FAILED]" if item.get("failed", 0) > 0 else "[PASSED]" if item.get("passed", 0) > 0 else "[SKIPPED]"
@@ -806,16 +714,10 @@ def parse_click_full_results(text):
             failed_desc = first_skipped.get(key) or first_skipped.get((engine, "")) \
                 or engine_skip_reasons.get(engine) or report_skip_reasons.get(key) or "未执行测试"
 
-        version = item.get("version", "")
-        # Final cleanup: ensure Type is pure engine name, Version is separate
-        if " " in engine or "v" in engine.lower():
-            # e.g. "mysql v5.7.44" -> engine="mysql", version="5.7.44"
-            match = re.match(r"([A-Za-z0-9_-]+?)\s*(?:v)?([0-9].+?)?$", engine.strip())
-            if match:
-                engine = match.group(1)
-                if match.group(2) and not version:
-                    version = match.group(2).strip()
-
+        version = item.get("version") or raw_version
+        engine_versions = spec_versions_by_engine.get(engine, set())
+        if not version and len(engine_versions) == 1 and not versions_by_mode.get(key[:2]):
+            version = next(iter(engine_versions))
         rows.append("|".join((
             engine,
             str(item.get("passed", 0)),
@@ -826,7 +728,7 @@ def parse_click_full_results(text):
             failed_desc,
             status,
         )))
-    return "\n".join(rows)
+    return "\n".join(_sorted_rows(rows))
 
 
 def main(argv):
