@@ -14,25 +14,72 @@ add_chart_repo() {
     helm repo update ${KB_ENT_REPO_NAME}
 }
 
+HELM_RETRY_ATTEMPTS="${HELM_RETRY_ATTEMPTS:-5}"
+HELM_RETRY_DELAY="${HELM_RETRY_DELAY:-5}"
+HELM_UPGRADE_RETRY_ATTEMPTS="${HELM_UPGRADE_RETRY_ATTEMPTS:-3}"
+KUBECTL_REQUEST_TIMEOUT="${KUBECTL_REQUEST_TIMEOUT:-15s}"
+
+# Run one helm command with retries against transient apiserver timeouts.
+# Successful output is printed on stdout so callers may capture it; failures of
+# intermediate attempts go to stderr. Returns non-zero only after every attempt
+# fails, so callers can distinguish a failed command from an empty result.
+retry_helm_operation() {
+    local description="$1"
+    shift
+    local max_attempts="$1"
+    shift
+    local retry=1
+    local output=""
+    local delay=0
+    while [[ $retry -le $max_attempts ]]; do
+        if output=$(helm "$@" 2>&1); then
+            echo "${output}"
+            return 0
+        fi
+        if [[ $retry -lt $max_attempts ]]; then
+            delay=$((HELM_RETRY_DELAY * retry))
+            echo "${description} failed (attempt ${retry}/${max_attempts}), retry in ${delay}s..." >&2
+            echo "${output}" >&2
+            sleep "${delay}"
+        fi
+        retry=$((retry + 1))
+    done
+    echo "$(tput -T xterm setaf 1)::error title=${description} failed after ${max_attempts} attempts $(tput -T xterm sgr0)" >&2
+    echo "${output}" >&2
+    return 1
+}
+
+retry_kubectl_operation() {
+    local description="$1"
+    shift
+    local retry=1
+    while [[ $retry -le $HELM_RETRY_ATTEMPTS ]]; do
+        if kubectl --request-timeout="${KUBECTL_REQUEST_TIMEOUT}" "$@"; then
+            return 0
+        fi
+        if [[ $retry -lt $HELM_RETRY_ATTEMPTS ]]; then
+            echo "${description} failed (attempt ${retry}/${HELM_RETRY_ATTEMPTS}), retry..." >&2
+            sleep $((HELM_RETRY_DELAY * retry))
+        fi
+        retry=$((retry + 1))
+    done
+    echo "$(tput -T xterm setaf 1)::error title=${description} failed after ${HELM_RETRY_ATTEMPTS} attempts $(tput -T xterm sgr0)" >&2
+    return 1
+}
+
 helm_list_with_retry() {
     # helm list occasionally fails with transient stream errors (e.g. timeout
     # when reading response body). Retry a few times and return non-zero if all
     # attempts fail, so callers never treat a failed query as an empty list.
-    local max_retry=5
-    local retry=0
-    local output=""
-    while [[ $retry -lt $max_retry ]]; do
-        if output=$(helm list -n kb-system --all "$@" 2>&1); then
-            echo "${output}"
-            return 0
-        fi
-        retry=$((retry + 1))
-        echo "helm list failed (attempt ${retry}/${max_retry}), retry in 5s..." >&2
-        echo "${output}" >&2
-        sleep 5
-    done
-    echo "$(tput -T xterm setaf 1)::error title=helm list failed after ${max_retry} retries $(tput -T xterm sgr0)" >&2
-    return 1
+    retry_helm_operation "helm list" "$HELM_RETRY_ATTEMPTS" list -n kb-system --all "$@"
+}
+
+helm_get_with_retry() {
+    retry_helm_operation "helm get" "$HELM_RETRY_ATTEMPTS" get "$@"
+}
+
+helm_upgrade_with_retry() {
+    retry_helm_operation "helm upgrade" "$HELM_UPGRADE_RETRY_ATTEMPTS" upgrade "$@"
 }
 
 get_helm_release_status() {
@@ -57,7 +104,10 @@ rollback_abnormal_release() {
     fi
 
     echo "release ${release_name} status is ${release_status}, rollback to previous revision before upgrade"
-    helm rollback -n kb-system "${release_name}"
+    if ! retry_helm_operation "helm rollback ${release_name}" "$HELM_RETRY_ATTEMPTS" rollback -n kb-system "${release_name}" >/dev/null; then
+        echo "$(tput -T xterm setaf 1)::error title=failed to rollback release ${release_name}, skip upgrade to avoid upgrading over a broken release $(tput -T xterm sgr0)"
+        return 1
+    fi
     local retry=0
     local max_retry=60
     while [[ $retry -lt $max_retry ]]; do
@@ -80,6 +130,7 @@ upgrade_charts_addon() {
     fi
 
     upgrade_flag=0
+    local upgrade_failed=0
     local list_output=""
     if ! list_output=$(helm_list_with_retry); then
         echo "$(tput -T xterm setaf 1)::error title=failed to list deployed addons, abort upgrade to avoid silently skipping all addons $(tput -T xterm sgr0)"
@@ -87,7 +138,7 @@ upgrade_charts_addon() {
     fi
     deploy_addons=$(echo "${list_output}" | (grep "kb-addon-" || true) | awk '$8 != "uninstalled" && $8 != "superseded" {print $1}')
     charts_name=$(yq e "to_entries|map(.key)|.[]"  ${MANIFESTS_FILE})
-    kubeblocks_version="$(helm get metadata -n kb-system kubeblocks | (grep "VERSION:" | grep -v "APP_VERSION:" || true ) | awk '{print $2}')"
+    kubeblocks_version="$(helm_get_with_retry metadata -n kb-system kubeblocks | (grep "VERSION:" | grep -v "APP_VERSION:" || true ) | awk '{print $2}')"
     for chart_name in $(echo "$charts_name"); do
         # check engine type
         chart_type=$(yq e "."${chart_name}"[0].type"  ${MANIFESTS_FILE})
@@ -119,8 +170,8 @@ upgrade_charts_addon() {
         deploy_addon_commit_id=""
         deploy_chart_version=""
         if [[ -n "${deploy_addon_tmp}" ]]; then
-            deploy_addon_commit_id="$(helm get notes -n kb-system ${deploy_addon_tmp} | (grep "Commit ID:" || true) | awk '{print $3}')"
-            deploy_chart_version=$(helm get metadata -n kb-system ${deploy_addon_tmp} | (grep "VERSION:" | grep -v "APP_VERSION:" || true ) | awk '{print $2}')
+            deploy_addon_commit_id="$(helm_get_with_retry notes -n kb-system ${deploy_addon_tmp} | (grep "Commit ID:" || true) | awk '{print $3}')"
+            deploy_chart_version=$(helm_get_with_retry metadata -n kb-system ${deploy_addon_tmp} | (grep "VERSION:" | grep -v "APP_VERSION:" || true ) | awk '{print $2}')
         fi
 
         is_enterprise=$(yq e "."${chart_name}"[0].isEnterprise"  ${MANIFESTS_FILE})
@@ -190,7 +241,12 @@ upgrade_charts_addon() {
         if [[ "$is_enterprise" == "true" ]]; then
             helm_chart_repo_tmp="${KB_ENT_REPO_NAME}"
         fi
-        helm pull ${helm_chart_repo_tmp}/${chart_name} --version ${chart_version}  --untar
+        if ! retry_helm_operation "helm pull ${chart_name}" "$HELM_RETRY_ATTEMPTS" pull ${helm_chart_repo_tmp}/${chart_name} --version ${chart_version} --untar >/dev/null; then
+            upgrade_failed=1
+            echo "$(tput -T xterm setaf 1)::error title=skip upgrade addon ${chart_name}: failed to pull chart $(tput -T xterm sgr0)"
+            echo ""
+            continue
+        fi
         release_addon_commit_id=""
         release_addon_note_path="${chart_name}/templates/NOTES.txt"
         if [[ -f "${release_addon_note_path}" ]]; then
@@ -208,10 +264,20 @@ upgrade_charts_addon() {
         echo "deploy addon commit id:  ${deploy_addon_commit_id}"
         echo "release addon commit id: ${release_addon_commit_id}"
         echo "helm upgrade -n kb-system ${deploy_addon_tmp} ${helm_chart_repo_tmp}/${chart_name} --version ${chart_version} --reset-then-reuse-values"
-        helm upgrade -n kb-system ${deploy_addon_tmp} ${helm_chart_repo_tmp}/${chart_name} --version ${chart_version} --reset-then-reuse-values
+        if ! helm_upgrade_with_retry -n kb-system "${deploy_addon_tmp}" "${helm_chart_repo_tmp}/${chart_name}" --version "${chart_version}" --reset-then-reuse-values; then
+            upgrade_failed=1
+            echo "$(tput -T xterm setaf 1)::error title=upgrade addon ${chart_name} ${chart_version} failed $(tput -T xterm sgr0)" >&2
+            echo ""
+            continue
+        fi
         echo "$(tput -T xterm setaf 2)upgrade addon ${chart_name} ${chart_version} success $(tput -T xterm sgr0)"
         echo ""
     done
+
+    if [[ $upgrade_failed -ne 0 ]]; then
+        echo "$(tput -T xterm setaf 1)::error title=one or more addons failed to upgrade $(tput -T xterm sgr0)" >&2
+        return 1
+    fi
 
     if [[ $upgrade_flag -eq 0 ]]; then
         return
@@ -224,10 +290,10 @@ upgrade_charts_addon() {
     esac
 
     echo "annotate unavailable componentDefinition"
-    unavailable_cmpds=$(kubectl get componentDefinition | (grep "Unavailable" || true) | awk '{print $1}')
+    unavailable_cmpds=$(retry_kubectl_operation "get componentDefinitions" get componentDefinition | (grep "Unavailable" || true) | awk '{print $1}')
     if [[ -n "${unavailable_cmpds}" ]]; then
         for unavailable_cmpd in $(echo "$unavailable_cmpds"); do
-            kubectl annotate componentDefinition $unavailable_cmpd apps.kubeblocks.io/skip-immutable-check=true --overwrite=true
+            retry_kubectl_operation "annotate componentDefinition ${unavailable_cmpd}" annotate componentDefinition $unavailable_cmpd apps.kubeblocks.io/skip-immutable-check=true --overwrite=true || true
         done
     fi
 }
@@ -238,10 +304,9 @@ patch_cmpd_image_pull_secrets() {
         return
     fi
     echo "patch ${resource_cd_tmp} componentDefinition imagePullSecrets"
-    get_cmpd_cmd="kubectl get componentDefinition  -l app.kubernetes.io/instance=kb-addon-${resource_cd_tmp} "
-    patch_resource_lists=$(eval "${get_cmpd_cmd}" | awk 'NR>1{print $1}')
+    patch_resource_lists=$(retry_kubectl_operation "get componentDefinitions for ${resource_cd_tmp}" get componentDefinition -l app.kubernetes.io/instance=kb-addon-${resource_cd_tmp} | awk 'NR>1{print $1}')
     for patch_resource in $(echo "${patch_resource_lists}"); do
-        kubectl patch --type json -p '[{"op": "replace", "path": "/spec/runtime/imagePullSecrets", "value": [{"name":"aliyun-cn"}]}]' componentDefinition ${patch_resource}
+        retry_kubectl_operation "patch componentDefinition ${patch_resource}" patch --type json -p '[{"op": "replace", "path": "/spec/runtime/imagePullSecrets", "value": [{"name":"aliyun-cn"}]}]' componentDefinition ${patch_resource} || true
     done
 }
 

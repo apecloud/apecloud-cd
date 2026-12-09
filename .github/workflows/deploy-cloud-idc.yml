@@ -89,7 +89,7 @@ jobs:
         run: |
           run_file_log="$RUNNER_TEMP/run_deploy_result.log"
           deploy_script="$RUNNER_TEMP/test_cloud_deploy.sh"
-          wget -O "$deploy_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh"
+          wget --tries=3 --timeout=30 --retry-connrefused -O "$deploy_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_deploy.sh"
           bash "$deploy_script" \
               --release-version "$RELEASE_VERSION" \
               --env "$CLOUD_ENV_NAME" | tee "$run_file_log"
@@ -104,15 +104,57 @@ jobs:
         run: |
           set +e
           set -o nounset
+
+          KUBECTL_REQUEST_TIMEOUT="${KUBECTL_REQUEST_TIMEOUT:-15s}"
+          KUBECTL_RETRY_ATTEMPTS="${KUBECTL_RETRY_ATTEMPTS:-5}"
+          KUBECTL_RETRY_DELAY="${KUBECTL_RETRY_DELAY:-2}"
+
+          retry_kubectl_operation() {
+              local description="$1"
+              shift
+              local attempt
+              local delay
+
+              for ((attempt = 1; attempt <= KUBECTL_RETRY_ATTEMPTS; attempt++)); do
+                  if kubectl --request-timeout="${KUBECTL_REQUEST_TIMEOUT}" "$@"; then
+                      return 0
+                  fi
+
+                  if ((attempt < KUBECTL_RETRY_ATTEMPTS)); then
+                      delay=$((KUBECTL_RETRY_DELAY * attempt))
+                      echo "[WARN] ${description} failed on attempt ${attempt}/${KUBECTL_RETRY_ATTEMPTS}; retrying in ${delay}s..." >&2
+                      sleep "${delay}"
+                  fi
+              done
+
+              echo "[ERROR] ${description} failed after ${KUBECTL_RETRY_ATTEMPTS} attempts" >&2
+              return 1
+          }
+
+          get_deploy_pod_table() {
+              retry_kubectl_operation "get deploy pod table" get pods -n kb-cloud |
+                  grep "${CLOUD_DEPLOY_POD_NAME}"
+          }
+
+          get_deploy_pod_status() {
+              retry_kubectl_operation "get deploy pod status" get pod -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}" |
+                  (grep "${CLOUD_DEPLOY_POD_NAME}" || true)
+          }
+
+          DEPLOY_WAIT_TIMEOUT="${DEPLOY_WAIT_TIMEOUT:-1800}"
+          deploy_wait_start=$SECONDS
           sleep 2
           while true; do
-              if kubectl get pods -n kb-cloud | grep "${CLOUD_DEPLOY_POD_NAME}" | egrep "Completed|Error" ; then
+              if (( SECONDS - deploy_wait_start > DEPLOY_WAIT_TIMEOUT )); then
+                  echo "::error title=timed out after ${DEPLOY_WAIT_TIMEOUT}s waiting for pod ${CLOUD_DEPLOY_POD_NAME} to complete"
+                  exit 1
+              fi
+              if get_deploy_pod_table | egrep "Completed|Error" ; then
                   echo "Cloud Deploy is Done"
 
-                  set +e
-                  set -o nounset
+                  log_ret=1
                   for i in $(seq 1 10); do
-                      kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME}
+                      retry_kubectl_operation "get deploy pod logs" logs -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}"
                       log_ret=$?
                       if [[ $log_ret -eq 0 ]]; then
                           break
@@ -120,36 +162,36 @@ jobs:
                       sleep 1
                   done
 
-                  pod_phase=$(kubectl get pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} -o jsonpath='{.status.phase}')
-                  pod_status=$(kubectl get pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} | (grep "${CLOUD_DEPLOY_POD_NAME}" || true))
-          
+                  pod_phase=$(retry_kubectl_operation "get deploy pod phase" get pod -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}" -o jsonpath='{.status.phase}')
+                  pod_status=$(get_deploy_pod_status)
+
                   if [[ "$pod_phase" == "Succeeded" || "${pod_status}" == *"Completed"* ]]; then
+                      # DEPLOY_RESULT=1 means success in this workflow; the default 0 means failure.
                       DEPLOY_RESULT=1
                       echo "DEPLOY_RESULT:${DEPLOY_RESULT}"
                       echo DEPLOY_RESULT=${DEPLOY_RESULT} >> $GITHUB_ENV
                   else
                       echo "Cloud Deploy failed, last logs:"
                       echo "==================== pod ${CLOUD_DEPLOY_POD_NAME} logs ===================="
-                      kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --tail=100 || true
+                      retry_kubectl_operation "get deploy pod failure logs" logs -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}" --tail=100 || true
                       echo ""
                   fi
 
                   for i in $(seq 1 10); do
-                      kubectl delete pod -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --force
+                      retry_kubectl_operation "delete deploy pod" delete pod -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}" --force
                       delete_ret=$?
                       if [[ $delete_ret -eq 0 ]]; then
                           break
                       fi
                       sleep 1
                   done
-                  set -e
 
                   [[ "${DEPLOY_RESULT}" == "1" ]] || exit 1
 
                   break
               fi
-              if kubectl get pods -n kb-cloud | grep "${CLOUD_DEPLOY_POD_NAME}" | egrep "Running|Error" ; then
-                  kubectl logs -n kb-cloud ${CLOUD_DEPLOY_POD_NAME} --tail=5
+              if get_deploy_pod_table | egrep "Running|Error" ; then
+                  retry_kubectl_operation "get deploy pod recent logs" logs -n kb-cloud "${CLOUD_DEPLOY_POD_NAME}" --tail=5
               else
                   echo "Waiting for Cloud Deploy Pod to be Completed..."
               fi
@@ -168,6 +210,7 @@ jobs:
 
   send-message:
     needs: [ deploy-cloud ]
+    if: ${{ always() }}
     uses: ./.github/workflows/feishui-message.yml
     with:
       TYPE: "2"
@@ -215,8 +258,8 @@ jobs:
         run: |
           addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
           manifests_file="$RUNNER_TEMP/manifests.yaml"
-          wget -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
-          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          wget --tries=3 --timeout=30 --retry-connrefused -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
+          wget --tries=3 --timeout=30 --retry-connrefused -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
           bash "$addon_script" "$manifests_file"
 
   upgrade-addon-extra:
@@ -256,6 +299,6 @@ jobs:
         run: |
           addon_script="$RUNNER_TEMP/manifests_charts_addon_upgrade.sh"
           manifests_file="$RUNNER_TEMP/manifests.yaml"
-          wget -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
-          wget -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
+          wget --tries=3 --timeout=30 --retry-connrefused -O "$addon_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/manifests_charts_addon_upgrade.sh"
+          wget --tries=3 --timeout=30 --retry-connrefused -O "$manifests_file" "https://${OSS_BUCKET}.${OSS_ENDPOINT}/manifests/${RELEASE_VERSION}/manifests.yaml"
           bash "$addon_script" "$manifests_file"
