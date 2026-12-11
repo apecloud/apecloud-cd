@@ -58,6 +58,7 @@ env:
   OSS_KEY_SECRET: ${{ secrets.OSS_KEY_SECRET }}
   OSS_ENDPOINT: "oss-cn-zhangjiakou.aliyuncs.com"
   OSS_BUCKET: "kubeblocks-oss"
+  CLOUD_LICENSE: ${{ secrets.CLOUD_LICENSE }}
 
 permissions:
   id-token: write
