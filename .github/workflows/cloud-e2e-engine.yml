@@ -625,7 +625,16 @@ jobs:
           ref: ${{ inputs.APECD_REF }}
 
       - name: Install notification dependencies
-        run: python3 -m pip install requests
+        run: |
+          venv_dir="$RUNNER_TEMP/notification-venv"
+          if python3 -m venv "$venv_dir" 2>/dev/null; then
+              "$venv_dir/bin/python" -m pip install --quiet requests
+              echo "$venv_dir/bin" >> "$GITHUB_PATH"
+          else
+              echo "venv unavailable, falling back to pip install"
+              python3 -m pip install --quiet requests 2>/dev/null || \
+              python3 -m pip install --quiet --break-system-packages requests
+          fi
 
       - name: send test result message
         run: |
