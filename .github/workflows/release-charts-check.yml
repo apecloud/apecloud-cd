@@ -119,6 +119,14 @@ jobs:
         with:
           go-version: ${{ inputs.GO_VERSION }}
 
+      - if: ${{ env.DOCKER_USER != '' && env.DOCKER_PASSWORD != '' }}
+        name: Login to Docker Hub
+        uses: docker/login-action@v2
+        with:
+          registry: ${{ env.DOCKER_REGISTRY_URL }}
+          username: ${{ env.DOCKER_USER }}
+          password: ${{ env.DOCKER_PASSWORD }}
+
       - uses: docker/setup-qemu-action@v3
         with:
           cache-image: false
@@ -245,14 +253,6 @@ jobs:
             --no-hooks
           
           helm template ${CHEKC_CHART_NAME} ${CHEKC_CHART_NAME} --validate
-
-      - if: ${{ env.DOCKER_USER != '' && env.DOCKER_PASSWORD != '' }}
-        name: Login to Docker Hub
-        uses: docker/login-action@v2
-        with:
-          registry: ${{ env.DOCKER_REGISTRY_URL }}
-          username: ${{ env.DOCKER_USER }}
-          password: ${{ env.DOCKER_PASSWORD }}
 
       - if: ${{ env.ALIYUN_USER != '' && env.ALIYUN_PASSWORD != '' && inputs.CHECK_PRIVATE }}
         name: Login to Aliyun Registry
