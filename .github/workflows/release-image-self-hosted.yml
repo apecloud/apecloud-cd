@@ -114,7 +114,7 @@ jobs:
     permissions:
       contents: 'read'
       id-token: 'write'
-    runs-on: ${{ fromJSON(format('["self-hosted", "{0}"]', inputs.RUNNRUNNER_LABELER_LABEL)) }}
+    runs-on: [ self-hosted, "${{ inputs.RUNNER_LABEL }}" ]
     timeout-minutes: ${{ inputs.TIMEOUT_MINUTES }}
     outputs:
       tag-name: ${{ steps.get_tag_name.outputs.tag-name }}
