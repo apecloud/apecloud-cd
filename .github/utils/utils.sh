@@ -727,22 +727,24 @@ get_cloud_delete_targets() {
 # exiting 0, so capture its output and treat that marker as a failure.
 cloud_delete_docker_target() {
     local target="$1"
-    local output
-    if output=$(docker run --rm \
-            apecloud/remove-dockerhub-tag \
-            --user "$USER" \
-            --password "$PASSWORD" \
-            "$target" 2>&1); then
-        printf '%s\n' "$output"
-        # A 404 means the tag is already gone; treat it as an idempotent success.
-        if [[ "$output" == *"404 page not found"* ]]; then
-            return 0
-        fi
-        [[ "$output" != *"failed to remove"* ]]
-    else
+    local output rc=0
+    output=$(docker run --rm \
+        apecloud/remove-dockerhub-tag \
+        --user "$USER" \
+        --password "$PASSWORD" \
+        "$target" 2>&1) || rc=$?
+
+    # Only skip missing tags reported by the remover, not Docker pull failures.
+    if [[ "$output" == *"failed to remove"*"httperror 404: tag not found"* ||
+          "$output" == *"failed to remove"*"404 page not found"* ]]; then
+        echo "skip $target (tag not found in Docker Hub)"
+        return 0
+    fi
+    if [[ $rc -ne 0 || "$output" == *"failed to remove"* ]]; then
         printf '%s\n' "$output" >&2
         return 1
     fi
+    printf '%s\n' "$output"
 }
 
 cloud_delete_skopeo_target() {
