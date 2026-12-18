@@ -49,6 +49,17 @@ jobs:
       MAKE_ARGS: "TARGETS=docker/e2e-ginkgo "
     secrets: inherit
 
+  send-message:
+    needs: [ release-e2e-image, release-e2e-ginkgo-image ]
+    if: ${{ failure() || cancelled() }}
+    uses: ./.github/workflows/feishui-message.yml
+    with:
+      TYPE: "2"
+      BOT_TYPE: "specify"
+      BOT_WEBHOOK: "${{ vars.CICD_WEBHOOK }}"
+      CONTENT: "Cloud E2E Schedule Idc release image failed"
+    secrets: inherit
+
   schedule-cron:
     runs-on: ubuntu-latest
     outputs:
