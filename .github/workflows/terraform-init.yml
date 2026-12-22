@@ -3,6 +3,13 @@ name: Terrafrom Init
 on:
   workflow_call:
     inputs:
+      cluster-mode:
+        description: Existing slots bypass Terraform. Other infrastructure callers retain their default.
+        type: string
+        default: terraform
+      existing-cluster-id:
+        type: string
+        default: ''
       cloud-provider:
         description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks/aks-cn)'
         type: string
@@ -71,7 +78,7 @@ on:
     outputs:
       k8s-cluster-name:
         description: "k8s cluster name"
-        value: ${{ jobs.terraform-init.outputs.k8s-cluster-name }}
+        value: ${{ inputs.cluster-mode == 'existing' && inputs.existing-cluster-id || jobs.terraform-init.outputs.k8s-cluster-name }}
 
 env:
   GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
@@ -84,11 +91,21 @@ env:
   VOLCENGIUNE_SECRET_KEY: ${{ secrets.VOLCENGIUNE_SECRET_KEY }}
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
+  validate-mode:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          MODE: ${{ inputs.cluster-mode }}
+          SLOT: ${{ inputs.existing-cluster-id }}
+        run: |
+          [[ "$MODE" == terraform || ( "$MODE" == existing && "$SLOT" =~ ^cluster-[1-4]$ ) ]]
+
   terraform-init:
+    needs: validate-mode
+    if: inputs.cluster-mode == 'terraform'
     runs-on: ubuntu-latest
     outputs:
       k8s-cluster-name: ${{ steps.terraform_init.outputs.k8s-cluster-name }}

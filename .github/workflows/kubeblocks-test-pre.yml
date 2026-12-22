@@ -1,0 +1,78 @@
+name: KubeBlocks pre-test
+
+on:
+  workflow_call:
+    inputs:
+      cluster-mode:
+        type: string
+        default: existing
+      existing-cluster-id:
+        type: string
+        required: true
+      group-prefix:
+        type: string
+        required: true
+      config-ref:
+        type: string
+        required: true
+      origin-attempt:
+        type: string
+        required: true
+      source-version:
+        type: string
+        required: true
+      cloud-provider:
+        type: string
+        required: true
+      region:
+        type: string
+        required: true
+      k8s-cluster-name:
+        type: string
+        required: true
+      artifact-name:
+        type: string
+        required: true
+      test:
+        type: string
+        required: true
+      case-key:
+        type: string
+        required: true
+      test-type-name:
+        type: string
+        required: true
+      random-suffix:
+        type: string
+        required: true
+    outputs:
+      test-result:
+        value: ${{ jobs.execute.outputs.test-result }}
+      test-result-report:
+        value: ${{ jobs.execute.outputs.test-result-report }}
+      random-suffix:
+        value: ${{ jobs.execute.outputs.random-suffix }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  execute:
+    uses: ./.github/workflows/kubeblocks-test.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ inputs.config-ref }}
+      origin-attempt: ${{ inputs.origin-attempt }}
+      source-version: ${{ inputs.source-version }}
+      cloud-provider: ${{ inputs.cloud-provider }}
+      region: ${{ inputs.region }}
+      k8s-cluster-name: ${{ inputs.k8s-cluster-name }}
+      artifact-name: ${{ inputs.artifact-name }}
+      test: ${{ inputs.test }}
+      case-key: ${{ inputs.case-key }}
+      test-type-name: ${{ inputs.test-type-name }}
+      random-suffix: ${{ inputs.random-suffix }}
+    secrets: inherit

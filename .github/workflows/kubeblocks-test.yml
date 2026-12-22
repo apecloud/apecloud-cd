@@ -1,0 +1,344 @@
+name: Run KubeBlocks case
+
+on:
+  workflow_call:
+    inputs:
+      cluster-mode:
+        type: string
+        default: existing
+      existing-cluster-id:
+        type: string
+        required: true
+      group-prefix:
+        type: string
+        required: true
+      config-ref:
+        type: string
+        required: true
+      origin-attempt:
+        type: string
+        required: true
+      source-version:
+        type: string
+        required: true
+      cloud-provider:
+        type: string
+        required: true
+      region:
+        type: string
+        required: true
+      k8s-cluster-name:
+        type: string
+        required: true
+      artifact-name:
+        type: string
+        required: true
+      test:
+        type: string
+        required: true
+      case-key:
+        type: string
+        required: true
+      test-type-name:
+        type: string
+        required: true
+      random-suffix:
+        type: string
+        required: true
+    outputs:
+      test-result:
+        value: ${{ jobs.execute.outputs.test-result }}
+      test-result-report:
+        value: ${{ jobs.execute.outputs.test-result-report }}
+      random-suffix:
+        value: ${{ jobs.execute.outputs.random-suffix }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  EXISTING_CLUSTER_ID: ${{ inputs.existing-cluster-id }}
+  GROUP_PREFIX: ${{ inputs.group-prefix }}
+  CLUSTER_MODE: ${{ inputs.cluster-mode }}
+  E2E_CLUSTER_UID_1: ${{ vars.E2E_CLUSTER_UID_1 }}
+  E2E_CLUSTER_UID_2: ${{ vars.E2E_CLUSTER_UID_2 }}
+  E2E_CLUSTER_UID_3: ${{ vars.E2E_CLUSTER_UID_3 }}
+  E2E_CLUSTER_UID_4: ${{ vars.E2E_CLUSTER_UID_4 }}
+  CONFIG_REF: ${{ inputs.config-ref }}
+  TESTINFRA_BRANCH: main
+  ORIGIN_ATTEMPT: ${{ inputs.origin-attempt }}
+  SOURCE_VERSION: ${{ inputs.source-version }}
+  STAGE: ${{ fromJSON(inputs.test).stage }}
+  KB_VERSION: ${{ fromJSON(inputs.test).version }}
+  KB_PRE_VERSION: ${{ fromJSON(inputs.test).previous_version }}
+  TEST_TYPE: ${{ fromJSON(inputs.test).id }}
+  TEST_ARGS: ${{ fromJSON(inputs.test).test_args }}
+  TEST_NAME: ${{ inputs.test-type-name }}
+  CASE_KEY: ${{ inputs.case-key }}
+  RESOURCE_KEY: ${{ fromJSON(inputs.test).resource_key }}
+  REQUIRES_PRE: ${{ fromJSON(inputs.test).requires_pre }}
+  PRE_RECORD: ${{ toJSON(fromJSON(inputs.test).pre_record) }}
+  RANDOM_SUFFIX: ${{ inputs.random-suffix }}
+  REGION: ${{ inputs.region }}
+  CLOUD_PROVIDER: ${{ inputs.cloud-provider }}
+  CLUSTER_NAME: ${{ inputs.k8s-cluster-name }}
+  HELM_VERSION: v3.16.3
+  LOG_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.case-key }}
+  FILE_LOG: kubeblocks-test.log
+  OSS_BUCKET: kubeblocks-oss
+
+jobs:
+  execute:
+    name: test ${{ inputs.test-type-name }} [kb:${{ inputs.case-key }}]
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    outputs:
+      test-result: ${{ steps.result.outputs.test-result }}
+      test-result-report: ${{ steps.result.outputs.test-result-report }}
+      random-suffix: ${{ steps.result.outputs.random-suffix }}
+    steps:
+      - name: Verify the caller before loading any cluster credentials
+        id: guard
+        env:
+          APPROVED: ${{ vars.E2E_APECD_SHA }}
+          TRUSTED_REFS: ${{ vars.E2E_ENTRY_REFS || 'refs/heads/main' }}
+        run: |
+          set -euo pipefail
+          [[ $CASE_KEY =~ ^(single|g[1-5])-[a-zA-Z0-9.-]+$ && $CONFIG_REF =~ ^[0-9a-f]{40}$ ]]
+          if [[ $CLUSTER_MODE == existing ]]; then
+            [[ $EXISTING_CLUSTER_ID =~ ^cluster-[1-4]$ ]]
+            [[ -z "$APPROVED" || $CONFIG_REF == "$APPROVED" ]]
+            [[ $GITHUB_REPOSITORY == apecloud/kubeblocks ]]
+            [[ $GITHUB_WORKFLOW_REF == "apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@$GITHUB_REF" ]]
+            [[ " $TRUSTED_REFS " == *" $GITHUB_REF "* ]]
+          else
+            [[ $CLUSTER_MODE == terraform ]]
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/testinfra
+          ref: ${{ env.TESTINFRA_BRANCH }}
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          persist-credentials: false
+          path: testinfra
+      - uses: ./.github/actions/kubeblocks-context
+        if: inputs.cluster-mode == 'existing'
+        with:
+          kubeconfig: ${{ secrets[fromJSON('{"cluster-1":"E2E_KUBECONFIG_1","cluster-2":"E2E_KUBECONFIG_2","cluster-3":"E2E_KUBECONFIG_3","cluster-4":"E2E_KUBECONFIG_4"}')[inputs.existing-cluster-id]] }}
+          aws-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          google: ${{ secrets.GOOGLE_CREDENTIALS }}
+          azure: ${{ secrets[inputs.cloud-provider == 'aks-cn' && 'AZURE_CREDENTIALS_CN' || 'AZURE_CREDENTIALS'] }}
+      - name: get release version
+        if: ${{ inputs.cluster-mode == 'terraform' }}
+        run: |
+          KUBEBLOCKS_RELEASE_VERSION=$(bash testinfra/.github/utils/get_kb_latest_version.sh "$KB_VERSION")
+          echo KUBEBLOCKS_RELEASE_VERSION="$KUBEBLOCKS_RELEASE_VERSION" >> $GITHUB_ENV
+
+          KUBEBLOCKS_RELEASE_BRANCH=""
+          case ${KUBEBLOCKS_RELEASE_VERSION} in
+              0.8.*)
+                  KUBEBLOCKS_RELEASE_BRANCH="release-0.8"
+              ;;
+              0.9.*)
+                  KUBEBLOCKS_RELEASE_BRANCH="release-0.9"
+              ;;
+              1.0.*)
+                  KUBEBLOCKS_RELEASE_BRANCH="release-1.0"
+              ;;
+              *)
+                  KUBEBLOCKS_RELEASE_BRANCH="main"
+              ;;
+          esac
+          echo KUBEBLOCKS_RELEASE_BRANCH="$KUBEBLOCKS_RELEASE_BRANCH" >> $GITHUB_ENV
+
+      - name: Checkout kubeblocks-addons Code
+        if: ${{ inputs.cluster-mode == 'terraform' && (env.KUBEBLOCKS_RELEASE_BRANCH != '') }}
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/kubeblocks-addons
+          path: testinfra/kubeblocks-addons
+          token:  ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          ref: "${{ env.KUBEBLOCKS_RELEASE_BRANCH }}"
+
+      - name: Install Helm
+        if: ${{ inputs.cluster-mode == 'terraform' }}
+        uses: azure/setup-helm@v3
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - uses: azure/setup-kubectl@v3
+        if: ${{ inputs.cluster-mode == 'terraform' }}
+        with:
+          version: "v1.28.3"
+
+      - uses: aws-actions/setup-sam@v2
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'eks') }}
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v4.1.0
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'eks') }}
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: "${{ inputs.region }}"
+
+      - if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'gke') }}
+        id: 'auth'
+        name: 'Authenticate to Google Cloud'
+        uses: 'google-github-actions/auth@v2.1.8'
+        with:
+          credentials_json: '${{ secrets.GOOGLE_CREDENTIALS }}'
+
+      - name: Setup gcloud
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'gke') }}
+        uses: google-github-actions/setup-gcloud@v1
+
+      - name: setup gke-gcloud-auth-plugin
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'gke') }}
+        uses: simenandre/setup-gke-gcloud-auth-plugin@v1
+
+      - name: get gke credential
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'gke' && inputs.k8s-cluster-name != '' && inputs.region != '') }}
+        run: |
+          gcloud container clusters get-credentials "$CLUSTER_NAME" \
+              --zone "$REGION" \
+              --project ${{ vars.GOOGLE_PROJECT }}
+
+      - if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'aks') }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'aks-cn') }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS_CN }}
+          environment: azurechinacloud
+
+      - if: ${{ inputs.cluster-mode == 'terraform' && ((inputs.cloud-provider == 'aks') || (inputs.cloud-provider == 'aks-cn')) }}
+        uses: azure/aks-set-context@v3
+        with:
+          resource-group: '${{ inputs.k8s-cluster-name }}-group'
+          cluster-name: '${{ inputs.k8s-cluster-name }}'
+
+      - name: download vke artifact
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'vke' && contains(inputs.region, 'cn-')) }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ./volcengine/vke-cicd-cn
+
+      - name: download vke artifact
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'vke' && !contains(inputs.region, 'cn-')) }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ./volcengine/vke-cicd
+
+      - name: Configure K8S Context
+        if: ${{ inputs.cluster-mode == 'terraform' && (inputs.cloud-provider == 'vke') }}
+        run: |
+          if [[ "$REGION" == "cn-"* ]]; then
+              cd ./volcengine/vke-cicd-cn
+          else
+              cd ./volcengine/vke-cicd
+          fi
+          K8S_CLUSTER_KUBECONFIG="$(cat terraform.tfstate | yq eval '.resources[].instances.[].attributes.kubeconfigs[].kubeconfig' | base64 -d)"
+          mkdir -p $HOME/.kube
+          touch $HOME/.kube/config
+          echo "${K8S_CLUSTER_KUBECONFIG}" > $HOME/.kube/config
+      - name: Prepare runner examples
+        if: inputs.cluster-mode == 'terraform'
+        run: |
+          if [[ -d testinfra/kubeblocks-addons/examples ]]; then
+            cp -r testinfra/kubeblocks-addons/examples/. testinfra/examples/
+          fi
+      - name: Allocate a task namespace and a scoped client
+        if: inputs.cluster-mode == 'existing'
+        env:
+          ALIYUN_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+          ALIYUN_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+        run: python3 .github/utils/kubeblocks_cluster.py provision
+      - name: Run inside a test Pod
+        id: pod
+        if: inputs.cluster-mode == 'existing'
+        env:
+          JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
+          JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
+        run: python3 .github/utils/kubeblocks_pod.py run
+      - name: Run on Terraform runner
+        id: runner
+        if: inputs.cluster-mode == 'terraform'
+        env:
+          GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+          AZURE_CREDENTIALS_CN: ${{ secrets.AZURE_CREDENTIALS_CN }}
+          JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
+          JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
+          DOCKER_USER: ${{ secrets.DOCKER_REGISTRY_USER }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_REGISTRY_PASSWORD }}
+          ALIYUN_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+          ALIYUN_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+          CLOUD_LICENSE: ${{ secrets.CLOUD_LICENSE }}
+        run: python3 .github/utils/kubeblocks_case.py terraform
+      - name: Verify and record the installation
+        if: inputs.cluster-mode == 'existing' && env.TEST_TYPE == '0'
+        run: python3 .github/utils/kubeblocks_cluster.py mark
+      - name: Verify and record upgrade resources
+        if: inputs.cluster-mode == 'existing' && env.STAGE == 'pre'
+        run: python3 .github/utils/kubeblocks_cluster.py record
+      - name: Diagnose failed test Pod
+        if: always() && failure() && inputs.cluster-mode == 'existing' && env.TEST_NAMESPACE != ''
+        run: python3 .github/utils/kubeblocks_pod.py diagnose
+      - name: Remove task credentials and Pod
+        if: always() && inputs.cluster-mode == 'existing' && env.TEST_NAMESPACE != ''
+        run: python3 .github/utils/kubeblocks_cluster.py cleanup
+      - name: Remove runner credentials
+        if: always() && inputs.cluster-mode == 'existing'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          for name in ('kb-slot.config', 'kb-pod.config'):
+              file = root / name
+              if file.resolve() == file:
+                  file.unlink(missing_ok=True)
+          PY
+      - name: Save original test outcome
+        id: result
+        if: always() && steps.guard.outcome == 'success'
+        env:
+          OUTCOME: ${{ job.status }}
+          JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
+          JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
+          AWS_ACCESS_KEY_ID: ${{ inputs.cluster-mode == 'terraform' && secrets.AWS_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ inputs.cluster-mode == 'terraform' && secrets.AWS_SECRET_ACCESS_KEY || '' }}
+        run: python3 .github/utils/kubeblocks_case.py collect
+      - uses: manyuanrong/setup-ossutil@v2.0
+        continue-on-error: true
+        if: always() && steps.guard.outcome == 'success' && !contains(env.TEST_ARGS, 'ape-local') && !contains(env.TEST_ARGS, 'only-kubectl')
+        with:
+          access-key-id: ${{ secrets.OSS_KEY_ID }}
+          access-key-secret: ${{ secrets.OSS_KEY_SECRET }}
+          endpoint: oss-cn-zhangjiakou.aliyuncs.com
+      - name: Upload isolated report and restart snapshots
+        continue-on-error: true
+        if: always() && steps.guard.outcome == 'success' && !contains(env.TEST_ARGS, 'ape-local') && !contains(env.TEST_ARGS, 'only-kubectl')
+        run: python3 .github/utils/kubeblocks_case.py upload
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.guard.outcome == 'success'
+        with:
+          name: kb-result-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.case-key }}
+          path: result.json
+          if-no-files-found: error

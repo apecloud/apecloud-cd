@@ -3,6 +3,13 @@ name: Terrafrom Destroy
 on:
   workflow_call:
     inputs:
+      cluster-mode:
+        description: Existing slots bypass Terraform. Other infrastructure callers retain their default.
+        type: string
+        default: terraform
+      existing-cluster-id:
+        type: string
+        default: ''
       cloud-provider:
         description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks/aks-cn)'
         type: string
@@ -28,11 +35,21 @@ env:
   AZURE_CREDENTIALS_CN: ${{ secrets.AZURE_CREDENTIALS_CN }}
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
+  validate-mode:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          MODE: ${{ inputs.cluster-mode }}
+          SLOT: ${{ inputs.existing-cluster-id }}
+        run: |
+          [[ "$MODE" == terraform || ( "$MODE" == existing && "$SLOT" =~ ^cluster-[1-4]$ ) ]]
+
   terraform-destroy:
+    needs: validate-mode
+    if: inputs.cluster-mode == 'terraform'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,7 +123,7 @@ jobs:
           bash run.sh --type 2
 
   remove-artifact:
-    if: ${{ always() }}
+    if: always() && inputs.cluster-mode == 'terraform'
     runs-on: ubuntu-latest
     needs: terraform-destroy
     steps:

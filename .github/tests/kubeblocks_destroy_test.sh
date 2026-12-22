@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Run the full cleanup sequence with shell functions in place of cluster tools.
+set -euo pipefail
+script=$(dirname "$0")/../utils/kubeblocks_destroy.sh
+
+kbcli() { echo "kbcli $*" >&2; }
+sleep() { :; }
+helm() {
+  echo "helm $*" >&5
+  if [[ $1 == list && $* == *kb-addon-* && $scenario == addon-* && $released == false ]]; then
+    echo 'kb-addon-demo default'
+  elif [[ $1 == uninstall ]]; then
+    released=true
+  fi
+}
+fail_request() { echo 'mock API failure' >&2; return 1; }
+kubectl() {
+  echo "kubectl $*" >&5
+  case "$*" in
+    'config current-context') echo mock ;;
+    'delete pods -A -l app=kbcli-e2e-test '* )
+      [[ $* == *'--ignore-not-found --wait=true --timeout=15s --request-timeout=15s' ]] || return 1
+      case $scenario in
+        pod-error) fail_request ;;
+        pod-timeout) echo 'timed out waiting for deletion' >&2; return 1 ;;
+      esac ;;
+    'get pods -A -l app=kbcli-e2e-test '* )
+      [[ $* == *'--request-timeout=30s'* && $* == *'PHASE:.status.phase'* ]] || return 1
+      case $scenario in
+        pod-query-error) fail_request ;;
+        pod-left) echo 'default old-test Pending <none>' ;;
+        pod-timeout) echo 'other old-test Running 2026-12-22T00:00:00Z' ;;
+      esac ;;
+    'get backup '* )
+      if [[ $scenario == fresh ]]; then
+        echo "error: the server doesn't have a resource type \"backup\"" >&2
+        return 1
+      elif [[ $scenario == backup-* ]] && read -r _ <&4; then
+        if [[ $3 == -A ]]; then echo 'default demo'; else echo demo; fi
+      fi ;;
+    'delete backup demo '*--ignore-not-found*)
+      if [[ $scenario == backup-delete-error ]]; then fail_request; fi ;;
+    'patch backup demo '*)
+      if [[ $scenario == backup-patch-error ]]; then fail_request; return 1; fi
+      if [[ $scenario == backup-race ]]; then
+        echo 'Error from server (NotFound): backups.dataprotection.kubeblocks.io "demo" not found' >&2
+        return 1
+      fi ;;
+    'get cluster '*) : ;;
+    'get addons.extensions.kubeblocks.io demo --ignore-not-found -o name')
+      case $scenario in
+        addon-error) fail_request ;;
+        addon-present) echo 'addons.extensions.kubeblocks.io/demo' ;;
+        addon-absent) echo 'warning: deprecated API' >&2 ;;
+      esac ;;
+    'api-resources '*--namespaced=true*) echo configmaps ;;
+    'api-resources '*--namespaced=false*) echo clusterroles ;;
+    'get configmaps '*|'get clusterroles '*)
+      if [[ $scenario == "$2-error" ]]; then fail_request; fi ;;
+    *) echo "unexpected kubectl invocation: $*" >&2; return 1 ;;
+  esac
+}
+
+check() (
+  scenario=$1
+  local output status=0 released=false
+  # Three Backup reads find the object: initial inventory, delete, then patch.
+  # shellcheck disable=SC1090
+  output=$(WAIT_SECONDS=15 source "$script" 4<<<$'one\ntwo\nthree' 5>&1 2>&1) || status=$?
+  if [[ $status != "$2" || $output != *"$3"* || $output == *"$4"* || $output != *'delete pods -A -l app=kbcli-e2e-test'* ]]; then
+    printf 'FAIL %s (exit %s)\n%s\n' "$scenario" "$status" "$output" >&2
+    exit 1
+  fi
+  echo "PASS $scenario"
+)
+check fresh 0 '==> done' 'mock API failure'
+check fresh 0 $'no kbcli E2E Pods remain\n==> 1. delete backups' 'mock API failure'
+check pod-timeout 1 'other old-test Running' 'get backup'
+check pod-query-error 1 'failed to verify' 'get backup'
+check pod-error 1 'mock API failure' 'get backup'
+check pod-left 1 'still present' 'get backup'
+check backup-delete-error 1 'mock API failure' 'patch backup'
+check backup-patch-error 1 'mock API failure' 'wipe clusters'
+check backup-race 0 '==> done' 'failed to patch'
+check addon-error 1 'mock API failure' 'helm uninstall'
+check addon-absent 0 'helm uninstall' 'kbcli addon uninstall'
+check addon-present 0 'kbcli addon uninstall demo' 'mock API failure'
+check configmaps-error 1 'mock API failure' 'uninstall KubeBlocks'
+check clusterroles-error 1 'mock API failure' 'uninstall KubeBlocks'

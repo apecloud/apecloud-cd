@@ -55,7 +55,7 @@ def job_yaml(engine: str, test_type: str, version: str, needs: list[str], topolo
     yaml_block = f"""  {job_id}:
     if: {cond}
     needs: [ {needs_str} ]
-    uses: ./.github/workflows/kbcli-test.yml
+    uses: ./.github/workflows/kubeblocks-test.yml
     with:
       cloud-provider: ${{{{ inputs.CLOUD_PROVIDER }}}}
       region: ${{{{ inputs.REGION }}}}

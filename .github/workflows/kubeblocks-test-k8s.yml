@@ -1,0 +1,549 @@
+name: KubeBlocks E2E Test on K8S
+
+on:
+  workflow_dispatch:
+    inputs:
+      cluster-mode:
+        type: string
+        default: existing
+      existing-cluster-id:
+        type: string
+        default: cluster-1
+      group-prefix:
+        type: string
+        default: single
+      dry-run:
+        type: boolean
+        default: false
+      CLOUD_PROVIDER:
+        description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks)'
+        required: false
+        default: 'aks'
+      KB_VERSION:
+        description: 'kubeblocks release version'
+        required: false
+        default: 'latest'
+      KB_PRE_VERSION:
+        description: 'kubeblocks previous version of upgrade'
+        type: string
+        required: false
+        default: ''
+      TEST_TYPE:
+        description: 'test type (e.g. mysql|redis)'
+        type: string
+        required: false
+        default: ''
+      CLUSTER_VERSION:
+        description: 'k8s cluster version (e.g. 1.35)'
+        required: false
+        default: '1.35'
+      REGION:
+        description: 'k8s region name'
+        required: false
+        default: 'eastus'
+      INSTANCE_TYPE:
+        description: 'node instance types (e.g. amd64/arm64)'
+        required: false
+        default: 'amd64'
+      BRANCH_NAME:
+        description: 'Compatibility input, testinfra always uses main'
+        required: false
+        default: 'main'
+      APECD_REF:
+        description: "The branch name of apecloud-cd"
+        required: false
+        default: 'main'
+      ARGS:
+        description: "Test args"
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      cluster-mode:
+        type: string
+        default: existing
+      existing-cluster-id:
+        type: string
+        default: cluster-1
+      group-prefix:
+        type: string
+        default: single
+      service-version-test-type:
+        description: Legacy caller input, ignored by CD
+        type: string
+      dry-run:
+        type: boolean
+        default: false
+      entry-version:
+        type: string
+      test-stage:
+        type: string
+        default: all
+      CLOUD_PROVIDER:
+        description: 'cloud k8s cluster provider'
+        type: string
+        required: false
+        default: 'eks'
+      KB_VERSION:
+        description: 'kubeblocks release version'
+        type: string
+        required: false
+        default: 'latest'
+      KB_PRE_VERSION:
+        description: 'kubeblocks previous version of upgrade'
+        type: string
+        required: false
+        default: ''
+      TEST_TYPE:
+        description: 'test type'
+        type: string
+        required: false
+        default: ''
+      CLUSTER_VERSION:
+        description: 'k8s cluster version'
+        type: string
+        required: false
+        default: '1.35'
+      REGION:
+        description: 'k8s region name'
+        type: string
+        required: false
+        default: 'eastus'
+      INSTANCE_TYPE:
+        description: 'node instance types'
+        type: string
+        required: false
+        default: 'amd64'
+      BRANCH_NAME:
+        description: 'Compatibility input, testinfra always uses main'
+        type: string
+        required: false
+        default: 'main'
+      APECD_REF:
+        description: "The branch name of apecloud-cd"
+        type: string
+        required: false
+        default: 'main'
+      ARGS:
+        description: "Test args"
+        type: string
+        required: false
+        default: ''
+
+run-name: KB ${{ inputs.KB_VERSION }} / ${{ inputs.cluster-mode }} / ${{ inputs.group-prefix }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  EXISTING_CLUSTER_ID: ${{ inputs.existing-cluster-id }}
+  GROUP_PREFIX: ${{ inputs.group-prefix }}
+  CLUSTER_MODE: ${{ inputs.cluster-mode }}
+  E2E_CLUSTER_UID_1: ${{ vars.E2E_CLUSTER_UID_1 }}
+  E2E_CLUSTER_UID_2: ${{ vars.E2E_CLUSTER_UID_2 }}
+  E2E_CLUSTER_UID_3: ${{ vars.E2E_CLUSTER_UID_3 }}
+  E2E_CLUSTER_UID_4: ${{ vars.E2E_CLUSTER_UID_4 }}
+  CONFIG_REF: ${{ inputs.APECD_REF }}
+  CLOUD_PROVIDER: ${{ inputs.CLOUD_PROVIDER }}
+  REGION: ${{ inputs.REGION }}
+  INSTANCE_TYPE: ${{ inputs.INSTANCE_TYPE }}
+  CLUSTER_VERSION: ${{ inputs.CLUSTER_VERSION }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      first: ${{ steps.plan.outputs.first }}
+      target: ${{ steps.plan.outputs.target }}
+      pre: ${{ steps.plan.outputs.pre }}
+      active: ${{ steps.plan.outputs.active }}
+      service: ${{ steps.plan.outputs.service }}
+      service_matrix: ${{ steps.plan.outputs.service_matrix }}
+      kb_version: ${{ steps.plan.outputs.kb_version }}
+      kb_pre_version: ${{ steps.plan.outputs.kb_pre_version }}
+      origin: ${{ steps.plan.outputs.origin }}
+    steps:
+      - name: Require the CD release tag or a pinned commit before using the slot
+        if: inputs.cluster-mode == 'existing' && !inputs.dry-run
+        run: |
+          [[ "$CONFIG_REF" == v0.2.24 || "$CONFIG_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF == 'v0.2.24' && 'refs/tags/v0.2.24' || env.CONFIG_REF }}
+          persist-credentials: false
+      - name: Validate the caller and generate the execution plan
+        id: plan
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          ENTRY_VERSION: ${{ inputs.entry-version }}
+          TEST_STAGE: ${{ inputs.test-stage || 'all' }}
+          APPROVED_CD_SHA: ${{ vars.E2E_APECD_SHA }}
+          TRUSTED_REFS: ${{ vars.E2E_ENTRY_REFS || 'refs/heads/main' }}
+          KB_VERSION: ${{ inputs.KB_VERSION }}
+          KB_PRE_VERSION: ${{ inputs.KB_PRE_VERSION }}
+          TEST_TYPE: ${{ inputs.TEST_TYPE }}
+          KUBEBLOCKS_E2E_TEST_VERSION: ${{ vars.KUBEBLOCKS_E2E_TEST_VERSION }}
+          KUBEBLOCKS_E2E_TEST_SKIP: ${{ vars.KUBEBLOCKS_E2E_TEST_SKIP }}
+          ARGS: ${{ inputs.ARGS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CONFIG_REF=$(git rev-parse HEAD)
+          if [[ $CLUSTER_MODE == existing && $DRY_RUN != true && -n $APPROVED_CD_SHA ]]; then
+            [[ $CONFIG_REF == "$APPROVED_CD_SHA" ]] || { echo 'CD checkout does not match E2E_APECD_SHA' >&2; exit 1; }
+          fi
+          python3 .github/utils/kubeblocks_plan.py validate
+          echo "sha=$CONFIG_REF" >> "$GITHUB_OUTPUT"
+          if [[ $KB_VERSION == latest || $KB_PRE_VERSION == latest ]]; then
+            version=$(gh api repos/apecloud/kbcli/releases/latest --jq .tag_name)
+            if [[ $KB_VERSION == latest ]]; then KB_VERSION=$version; fi
+            if [[ $KB_PRE_VERSION == latest ]]; then KB_PRE_VERSION=$version; fi
+          fi
+          if [[ $DRY_RUN == true && $TEST_STAGE == all ]]; then TEST_STAGE=preview; fi
+          bash .github/utils/kubeblocks-test-matrix.sh
+          python3 .github/utils/kubeblocks_plan.py prepare
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.dry-run && steps.plan.outputs.active == 'true' }}
+        with:
+          name: kb-plan-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.group-prefix }}
+          path: plan.json
+          if-no-files-found: error
+
+  provision:
+    needs: prepare
+    if: ${{ !inputs.dry-run && needs.prepare.outputs.active == 'true' }}
+    uses: ./.github/workflows/terraform-init.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      test-type: ${{ inputs.TEST_TYPE }}
+      cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
+      cluster-version: ${{ inputs.CLUSTER_VERSION }}
+      instance-type: ${{ inputs.INSTANCE_TYPE }}
+      region: ${{ inputs.REGION }}
+      artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
+      kb-version: ${{ needs.prepare.outputs.kb_version }}
+    secrets: inherit
+
+  preflight:
+    needs: [prepare, provision]
+    if: ${{ !inputs.dry-run && needs.prepare.outputs.active == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_REF: ${{ needs.prepare.outputs.sha }}
+      ORIGIN_ATTEMPT: ${{ needs.prepare.outputs.origin }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kb-plan-${{ github.run_id }}-${{ needs.prepare.outputs.origin }}-${{ inputs.group-prefix }}
+      - uses: actions/checkout@v4
+        if: inputs.cluster-mode == 'existing'
+        with:
+          repository: apecloud/testinfra
+          ref: main
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          path: testinfra
+          persist-credentials: false
+      - name: Verify the testinfra main protocol
+        if: inputs.cluster-mode == 'existing'
+        run: |
+          test -f testinfra/.github/utils/kbcli_runtime.py
+          bash testinfra/.github/utils/kbcli-test-pod.sh --help | grep -q -- --data-namespace
+      - uses: ./.github/actions/kubeblocks-context
+        if: inputs.cluster-mode == 'existing'
+        with:
+          kubeconfig: ${{ secrets[fromJSON('{"cluster-1":"E2E_KUBECONFIG_1","cluster-2":"E2E_KUBECONFIG_2","cluster-3":"E2E_KUBECONFIG_3","cluster-4":"E2E_KUBECONFIG_4"}')[inputs.existing-cluster-id]] }}
+          aws-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          google: ${{ secrets.GOOGLE_CREDENTIALS }}
+          azure: ${{ secrets[inputs.CLOUD_PROVIDER == 'aks-cn' && 'AZURE_CREDENTIALS_CN' || 'AZURE_CREDENTIALS'] }}
+      - id: capacity
+        if: inputs.cluster-mode == 'existing'
+        env:
+          REGISTRY_CONFIGURED: ${{ secrets.ALIYUN_REGISTRY_USER != '' && secrets.ALIYUN_REGISTRY_PASSWORD != '' }}
+        run: |
+          if [[ $REGISTRY_CONFIGURED != true ]]; then
+            echo '::error::Missing ALIYUN_REGISTRY_USER or ALIYUN_REGISTRY_PASSWORD'
+            exit 1
+          fi
+          python3 .github/utils/kubeblocks_preflight.py
+      - name: Invalidate the old installation and clean once
+        if: inputs.cluster-mode == 'existing' && steps.capacity.outcome == 'success'
+        run: python3 .github/utils/kubeblocks_cluster.py reset
+      - name: Remove runner credentials
+        if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          for name in ('kb-slot.config', 'kb-pod.config'):
+              file = root / name
+              if file.resolve() == file:
+                  file.unlink(missing_ok=True)
+          PY
+
+  previous:
+    needs: [prepare, provision, preflight]
+    if: ${{ !inputs.dry-run && inputs.KB_PRE_VERSION != '' }}
+    uses: ./.github/workflows/kubeblocks-pre-test-k8s.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ needs.prepare.outputs.sha }}
+      origin-attempt: ${{ needs.prepare.outputs.origin }}
+      source-version: ${{ needs.prepare.outputs.kb_pre_version }}
+      cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
+      region: ${{ inputs.REGION }}
+      k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
+      artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
+      test: ${{ needs.prepare.outputs.first }}
+      pre: ${{ needs.prepare.outputs.pre }}
+    secrets: inherit
+
+  eligible:
+    needs: [prepare, provision, preflight, previous]
+    if: >-
+      always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
+      (inputs.KB_PRE_VERSION == '' || needs.previous.result == 'success' || needs.previous.result == 'failure')
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_REF: ${{ needs.prepare.outputs.sha }}
+      ORIGIN_ATTEMPT: ${{ needs.prepare.outputs.origin }}
+      KB_PRE_VERSION: ${{ needs.prepare.outputs.kb_pre_version }}
+    outputs:
+      execution: ${{ steps.gate.outputs.execution }}
+      blocked: ${{ steps.gate.outputs.blocked }}
+      suffix: ${{ steps.gate.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kb-plan-${{ github.run_id }}-${{ needs.prepare.outputs.origin }}-${{ inputs.group-prefix }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kb-result-${{ github.run_id }}-*-${{ inputs.group-prefix }}-*
+          path: results
+      - uses: ./.github/actions/kubeblocks-context
+        if: inputs.cluster-mode == 'existing' && inputs.KB_PRE_VERSION != ''
+        with:
+          kubeconfig: ${{ secrets[fromJSON('{"cluster-1":"E2E_KUBECONFIG_1","cluster-2":"E2E_KUBECONFIG_2","cluster-3":"E2E_KUBECONFIG_3","cluster-4":"E2E_KUBECONFIG_4"}')[inputs.existing-cluster-id]] }}
+          aws-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          google: ${{ secrets.GOOGLE_CREDENTIALS }}
+          azure: ${{ secrets[inputs.CLOUD_PROVIDER == 'aks-cn' && 'AZURE_CREDENTIALS_CN' || 'AZURE_CREDENTIALS'] }}
+      - id: gate
+        run: |
+          if [[ $CLUSTER_MODE == existing && -n $KB_PRE_VERSION ]]; then
+            python3 .github/utils/kubeblocks_cluster.py identity
+          fi
+          python3 .github/utils/kubeblocks_plan.py eligible
+      - name: Remove runner credentials
+        if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          for name in ('kb-slot.config', 'kb-pod.config'):
+              file = root / name
+              if file.resolve() == file:
+                  file.unlink(missing_ok=True)
+          PY
+
+  target:
+    needs: [prepare, provision, previous, eligible]
+    if: >-
+      always() && !cancelled() && !inputs.dry-run && needs.eligible.result == 'success' &&
+      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != ''
+    uses: ./.github/workflows/kubeblocks-test.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ needs.prepare.outputs.sha }}
+      origin-attempt: ${{ needs.prepare.outputs.origin }}
+      source-version: ${{ needs.prepare.outputs.kb_pre_version }}
+      cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
+      region: ${{ inputs.REGION }}
+      k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
+      artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
+      test: ${{ needs.prepare.outputs.target }}
+      case-key: ${{ fromJSON(needs.prepare.outputs.target).case_key }}
+      test-type-name: ${{ fromJSON(needs.prepare.outputs.target).name }}
+      random-suffix: ${{ needs.eligible.outputs.suffix }}
+    secrets: inherit
+
+  engines:
+    needs: [prepare, provision, preflight, eligible, target]
+    if: >-
+      always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
+      needs.target.result == 'success' && needs.target.outputs.test-result == '[PASSED]' &&
+      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.eligible.outputs.execution) }}
+    uses: ./.github/workflows/kubeblocks-test.yml
+    with: &engine-inputs
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ needs.prepare.outputs.sha }}
+      origin-attempt: ${{ needs.prepare.outputs.origin }}
+      source-version: ${{ needs.prepare.outputs.kb_pre_version }}
+      cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
+      region: ${{ inputs.REGION }}
+      k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
+      artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
+      test: ${{ toJSON(matrix.test) }}
+      case-key: ${{ matrix.test.case_key }}
+      test-type-name: ${{ matrix.test.name }}
+      random-suffix: ${{ needs.target.outputs.random-suffix }}
+    secrets: inherit
+
+  report:
+    needs: [prepare, previous, eligible, target, engines]
+    if: always() && !inputs.dry-run && needs.prepare.result == 'success' && needs.prepare.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_REF: ${{ needs.prepare.outputs.sha }}
+      WEBHOOK: ${{ vars.TEST_BOT_WEBHOOK }}
+      TITLE: KB ${{ inputs.KB_PRE_VERSION }} ${{ inputs.KB_VERSION }} / ${{ inputs.group-prefix }} / ${{ inputs.cluster-mode == 'existing' && inputs.existing-cluster-id || inputs.CLOUD_PROVIDER }}
+    steps: &report-steps
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kb-plan-${{ github.run_id }}-${{ needs.prepare.outputs.origin }}-${{ inputs.group-prefix }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kb-result-${{ github.run_id }}-*-${{ inputs.group-prefix }}-*
+          path: results
+      - id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOCKED: ${{ needs.eligible.outputs.blocked || '[]' }}
+        run: |
+          jq --argjson blocked "$BLOCKED" '
+            if env.SERVICE_REPORT == "true" then
+              {install: [], pre: [], execution: .service}
+            else .blocked=$blocked end
+          ' plan.json > expected.json
+          python3 .github/utils/kubeblocks-test-result.py --plan expected.json --results results
+      - name: Community results
+        if: always() && !inputs.dry-run && steps.merge.outcome == 'success'
+        run: python3 .github/utils/send_mesage.py --send-type kbcli --result-file community.txt --url "$WEBHOOK" --title "$TITLE"
+      - name: Enterprise results
+        if: always() && !inputs.dry-run && steps.merge.outcome == 'success'
+        run: python3 .github/utils/send_mesage.py --send-type kbcli --result-file enterprise.txt --url "$WEBHOOK" --title "$TITLE Enterprise"
+      - name: Require complete results and exact links
+        if: always() && !inputs.dry-run
+        run: test '${{ steps.merge.outputs.failed }}' = false && test '${{ steps.merge.outputs.link_failed }}' = false || exit 1
+
+  service:
+    needs: [prepare, provision, preflight, target, engines, report]
+    if: >-
+      always() && !cancelled() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
+      needs.preflight.result == 'success' && needs.target.result == 'success' &&
+      needs.target.outputs.test-result == '[PASSED]' && needs.prepare.outputs.service == 'true' &&
+      (needs.engines.result == 'success' || needs.engines.result == 'failure') &&
+      (needs.report.result == 'success' || needs.report.result == 'failure')
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.prepare.outputs.service_matrix) }}
+    uses: ./.github/workflows/kubeblocks-test.yml
+    with: *engine-inputs
+    secrets: inherit
+
+  service-report:
+    needs: [prepare, eligible, service]
+    if: >-
+      always() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
+      (needs.service.result == 'success' || needs.service.result == 'failure' || needs.service.result == 'cancelled')
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_REF: ${{ needs.prepare.outputs.sha }}
+      WEBHOOK: ${{ vars.TEST_BOT_WEBHOOK }}
+      SERVICE_REPORT: 'true'
+      TITLE: KB ${{ needs.prepare.outputs.kb_version }} / ${{ inputs.group-prefix }} / ${{ inputs.existing-cluster-id }} / service versions
+    steps: *report-steps
+
+  finish:
+    needs: [prepare, preflight, previous, target, engines, report, service, service-report]
+    if: >-
+      always() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
+      needs.preflight.result == 'success' && (needs.previous.result != 'skipped' || needs.target.result != 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_REF: ${{ needs.prepare.outputs.sha }}
+      ORIGIN_ATTEMPT: ${{ needs.prepare.outputs.origin }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: apecloud/apecloud-cd
+          ref: ${{ env.CONFIG_REF }}
+          persist-credentials: false
+      - uses: ./.github/actions/kubeblocks-context
+        if: inputs.cluster-mode == 'existing'
+        with:
+          kubeconfig: ${{ secrets[fromJSON('{"cluster-1":"E2E_KUBECONFIG_1","cluster-2":"E2E_KUBECONFIG_2","cluster-3":"E2E_KUBECONFIG_3","cluster-4":"E2E_KUBECONFIG_4"}')[inputs.existing-cluster-id]] }}
+          aws-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          google: ${{ secrets.GOOGLE_CREDENTIALS }}
+          azure: ${{ secrets[inputs.CLOUD_PROVIDER == 'aks-cn' && 'AZURE_CREDENTIALS_CN' || 'AZURE_CREDENTIALS'] }}
+      - run: python3 .github/utils/kubeblocks_cluster.py finish
+      - name: Remove runner credentials
+        if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          for name in ('kb-slot.config', 'kb-pod.config'):
+              file = root / name
+              if file.resolve() == file:
+                  file.unlink(missing_ok=True)
+          PY
+
+  destroy:
+    needs: [prepare, provision, report]
+    if: always() && !inputs.dry-run && inputs.cluster-mode == 'terraform' && (needs.provision.result == 'success' || needs.provision.result == 'failure')
+    uses: ./.github/workflows/terraform-destroy.yml
+    with:
+      cluster-mode: terraform
+      cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
+      region: ${{ inputs.REGION }}
+      artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
+    secrets: inherit
+
+  dispatch-service:
+    needs: [prepare, provision, destroy]
+    if: >-
+      always() && !cancelled() && !inputs.dry-run && inputs.cluster-mode == 'terraform' &&
+      inputs.test-stage != 'service' && needs.provision.result == 'success' && needs.destroy.result == 'success' && needs.prepare.outputs.service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch the separate Terraform service suite
+        env:
+          GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          INPUTS: ${{ toJSON(inputs) }}
+          VERSION: ${{ needs.prepare.outputs.kb_version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          jq -c '. | del(."service-version-test-type", ."entry-version", ."test-stage", .KB_PRE_VERSION, ."dry-run") | .KB_VERSION=env.VERSION | .APECD_REF=env.SHA' <<< "$INPUTS" |
+            gh workflow run kubeblocks-e2e-test.yml --repo apecloud/apecloud-cd --ref main --json
