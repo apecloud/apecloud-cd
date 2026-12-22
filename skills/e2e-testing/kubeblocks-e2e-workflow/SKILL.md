@@ -15,7 +15,7 @@ The workflow [`kubeblocks-e2e-test.yml`](../../../.github/workflows/kubeblocks-e
 
 1. **Infrastructure**: `terraform-init-k8s` creates the cluster.
 2. **Base Install**: `test-kubeblocks` installs KubeBlocks (test-type `0`).
-3. **Engine Tests**: Parallel jobs per engine/version calling `kbcli-test.yml`.
+3. **Engine Tests**: Parallel jobs per engine/version calling `kubeblocks-test.yml`.
 4. **Result Aggregation**: `send-message-*` jobs collect outputs and notify.
 5. **Cleanup**: `terraform-destroy-k8s` tears down the cluster (`if: always()`).
 
@@ -48,13 +48,13 @@ Each `send-message-*` job aggregates outputs from a specific set of engine famil
 
 ## Cross-File Impact
 
-> **Modifying `kbcli-test.yml` affects every engine job.** This reusable workflow is called by
-> `kubeblocks-e2e-test.yml`, `kbcli-test-k8s.yml`, `cloud-e2e-engine.yml`, and all
+> **Modifying `kubeblocks-test.yml` affects every engine job.** This reusable workflow is called by
+> `kubeblocks-e2e-test.yml`, `kubeblocks-test-k8s.yml`, `cloud-e2e-engine.yml`, and all
 > `cloud-e2e-schedule-*.yml` workflows. Any new input/output must be propagated to all callers.
 
 > **Modifying `terraform-init.yml` affects downstream job inputs.** Its output
 > `k8s-cluster-name` is consumed by every engine job. Adding a new output or changing existing
-> outputs requires corresponding updates in `kubeblocks-e2e-test.yml` and `kbcli-test-k8s.yml`.
+> outputs requires corresponding updates in `kubeblocks-e2e-test.yml` and `kubeblocks-test-k8s.yml`.
 
 > **Modifying `terraform-destroy-k8s.needs` is mandatory for new send-message jobs.** If you add
 > a new `send-message-*` job, it must be listed in `terraform-destroy-k8s.needs` so cleanup waits
@@ -68,7 +68,7 @@ Each `send-message-*` job aggregates outputs from a specific set of engine famil
   test-<engine>-<version-sanitized>:
     if: ${{ needs.terraform-init-k8s.result == 'success' && always() && (inputs.TEST_TYPE == '' || contains(inputs.TEST_TYPE, '<engine>|') || endsWith(inputs.TEST_TYPE, '<engine>')) && ! contains(inputs.TEST_TYPE, '-<engine>') }}
     needs: [ terraform-init-k8s, test-kubeblocks ]
-    uses: ./.github/workflows/kbcli-test.yml
+    uses: ./.github/workflows/kubeblocks-test.yml
     with:
       cloud-provider: ${{ inputs.CLOUD_PROVIDER }}
       region: ${{ inputs.REGION }}
@@ -154,7 +154,7 @@ Use this checklist for any change to the engine matrix. Always finish by running
 
 ### Add a new engine, e.g. `doris`
 
-1. Pick a `test-type` number from kbcli-test.yml or ask the team.
+1. Pick a `test-type` number from kubeblocks-test.yml or ask the team.
 2. Choose the dependency wave:
    - Fast/no side effects → **Wave 4** (independent, after `test-kubeblocks`).
    - Needs resource isolation or has prerequisites → place after its prerequisite wave.

@@ -1,0 +1,163 @@
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'utils'))
+import kubeblocks_case as case
+import kubeblocks_cluster as cluster
+import kubeblocks_plan as plan
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        env = dict(GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='2', ORIGIN_ATTEMPT='2', GROUP_PREFIX='g4',
+                   EXISTING_CLUSTER_ID='cluster-4', CLUSTER_MODE='existing', GITHUB_OUTPUT='out',
+                   KB_VERSION='v1.0.1', KB_PRE_VERSION='v1.0.0', TEST_TYPE='2', STAGE='current',
+                   FILE_LOG='test.log', TEST_NAME='postgresql', CASE_KEY='g4-current-postgresql-default',
+                   OSS_BUCKET='test', OUTCOME='success', REGION='eastus', INSTANCE_TYPE='amd64',
+                   CLOUD_PROVIDER='aks', CLUSTER_VERSION='1.35', TEST_STAGE='all', DRY_RUN='false',
+                   GITHUB_REPOSITORY='apecloud/kubeblocks', ENTRY_VERSION='2', TRUSTED_REFS='refs/heads/main',
+                   GITHUB_WORKFLOW_REF='apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@refs/heads/main',
+                   CONFIG_REF='a'*40, APPROVED_CD_SHA='a'*40)
+        env.update({f'E2E_CLUSTER_UID_{i}': str(i) for i in range(1, 5)})
+        p = patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_testinfra_pod_selector(self):
+        running = {'items': [{'status': {'phase': 'Running'}}]}
+        with patch.object(cluster, 'get', return_value=running) as get:
+            with self.assertRaisesRegex(RuntimeError, 'Pods have stopped'):
+                cluster.stopped()
+            get.assert_called_once_with('pods', '-A', '-l', 'app=kbcli-e2e-test')
+
+    def test_terraform_testinfra_scripts(self):
+        utils = Path('testinfra/.github/utils')
+        utils.mkdir(parents=True)
+        for stage, script in [('pre', 'kbcli-pre-test.sh'), ('current', 'kbcli-test.sh')]:
+            (utils / script).write_text(f'echo {stage}\n')
+            with self.subTest(stage=stage), patch.dict(os.environ, STAGE=stage, TEST_ARGS=''):
+                self.assertEqual(case.terraform(), 0)
+                self.assertEqual(Path('test.log').read_text().strip(), stage)
+
+    def test_entry(self):
+        plan.validate()
+        for field in ('ENTRY_VERSION', 'GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF', 'CONFIG_REF', 'TRUSTED_REFS'):
+            with patch.dict(os.environ, {field: ''}), self.assertRaises(RuntimeError):
+                plan.validate()
+        with patch.dict(os.environ, DRY_RUN='true', ENTRY_VERSION=''):
+            plan.validate()
+
+    def test_cd_pin_with_optional_approval(self):
+        with patch.dict(os.environ, APPROVED_CD_SHA=''):
+            plan.validate()
+            with patch.dict(os.environ, CONFIG_REF='main'), self.assertRaises(RuntimeError):
+                plan.validate()
+        with patch.dict(os.environ, APPROVED_CD_SHA='b'*40), self.assertRaises(RuntimeError):
+            plan.validate()
+
+    def test_slot_four(self):
+        with patch.object(cluster, 'get', side_effect=[{'metadata': {'uid': '4'}},
+                {'data': {'cluster-id': 'cluster-4', 'purpose': 'kubeblocks-e2e'}}]):
+            cluster.identity()
+        with patch.dict(os.environ, E2E_CLUSTER_UID_4='1'), self.assertRaises(RuntimeError):
+            cluster.identity()
+
+    def test_partial_run_cannot_reset_or_install(self):
+        with patch.dict(os.environ, ORIGIN_ATTEMPT='1', STAGE='install'), patch.object(cluster, 'kube') as kube:
+            for func in (cluster.reset, cluster.check_stage):
+                with self.assertRaises(RuntimeError):
+                    func()
+            kube.assert_not_called()
+
+    def test_missing_registry_credentials(self):
+        with patch.dict(os.environ, ALIYUN_PASSWORD=''), patch.object(cluster, 'kube') as kube:
+            with self.assertRaisesRegex(RuntimeError, 'ALIYUN_REGISTRY_PASSWORD'):
+                cluster.provision()
+            kube.assert_not_called()
+
+    def test_registry_secret_is_scoped_to_task(self):
+        env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy:pass',
+                   STAGE='pre', RESOURCE_KEY='pg', REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
+        with patch.dict(os.environ, env), patch.object(cluster, 'check_stage'), patch.object(
+                cluster.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0, ''),
+                subprocess.CalledProcessError(1, 'kubectl')]) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                cluster.provision()
+            self.assertNotIn('ALIYUN_PASSWORD', os.environ)
+            args, kwargs = run.call_args
+            self.assertEqual(kwargs['stderr'], subprocess.PIPE)
+            secret = json.loads(kwargs['input'])
+            ns = json.loads(run.call_args_list[0].kwargs['input'])['metadata']['name']
+            self.assertEqual(secret['metadata']['namespace'], ns)
+            self.assertEqual(secret['metadata']['name'], 'testinfra-registry')
+            self.assertEqual(secret['type'], 'kubernetes.io/dockerconfigjson')
+            config = json.loads(secret['stringData']['.dockerconfigjson'])
+            self.assertEqual(list(config['auths']), ['apecloud-registry.cn-zhangjiakou.cr.aliyuncs.com'])
+            auth = config['auths'][cluster.REGISTRY]['auth']
+            self.assertEqual(base64.b64decode(auth), b'test:dummy:pass')
+            outputs = Path('env').read_text()
+            for value in ('dummy:pass', auth):
+                self.assertNotIn(value, str(args) + outputs)
+            os.environ.update(dict(line.split('=', 1) for line in outputs.splitlines()))
+            with patch.object(cluster, 'remove') as remove:
+                cluster.cleanup()
+                remove.assert_called_with('namespace', ns, secret['metadata']['labels'])
+
+    def test_sweep_scope(self):
+        def resource(attempt):
+            return dict(metadata=dict(name=f'kb-data-42-{attempt}-pg', labels=cluster.labels('data', 'pg', attempt)))
+        with patch.object(cluster, 'stopped'), patch.object(cluster, 'remove') as remove, patch.object(
+                cluster, 'get', side_effect=[{'items': []}, {'items': [resource('1'), resource('2')]}]):
+            cluster.sweep()
+            remove.assert_called_once_with('namespace', 'kb-data-42-2-pg', cluster.labels('data', 'pg', '2'))
+
+    def test_foreign_resource(self):
+        with patch.object(cluster, 'kube', return_value='{"metadata":{}}') as kube:
+            with self.assertRaises(RuntimeError):
+                cluster.remove('namespace', 'foreign', cluster.labels('task', 'pg', '2'))
+            self.assertEqual(kube.call_count, 1)
+
+    def test_pre_gate(self):
+        pre = [dict(case_key='pre-'+k, resource_key=k) for k in 'abc']
+        execution = [dict(case_key='current-'+k, resource_key=k, requires_pre=k != 'd') for k in 'abcd']
+        data = dict(install=[dict(case_key='install')], pre=pre, execution=execution)
+        for key in ['install', 'pre-a', 'pre-b', 'pre-c']:
+            folder = Path('results', key)
+            folder.mkdir(parents=True)
+            (folder / 'result.json').write_text(json.dumps(dict(case_key=key, result='[PASSED]', suffix='abc',
+                run_attempt=1 if key == 'pre-c' else 2, pre_data=dict(origin='2', resources=['pg']))))
+        with patch.object(plan, 'owner'), patch.object(plan, 'stopped'), patch.object(plan, 'verify_data',
+                side_effect=[subprocess.CalledProcessError(1, 'kubectl'), ['pg']]):
+            plan.eligible(data)
+        output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
+        self.assertEqual(json.loads(output['blocked']), ['current-a', 'current-c'])
+        self.assertEqual([i['resource_key'] for i in json.loads(output['execution'])], ['b', 'd'])
+        self.assertEqual(output['suffix'], 'abc')
+
+    def test_archive_failure_preserves_result(self):
+        Path('test.log').write_text('[PASSED]\npassword=private\n')
+        self.assertEqual(case.collect(), 0)
+        with patch.object(case.subprocess, 'run') as run, patch.object(case.time, 'sleep'):
+            run.return_value.returncode = 1
+            self.assertEqual(case.upload(), 1)
+            self.assertEqual(run.call_count, 3)
+        row = json.loads(Path('result.json').read_text())
+        self.assertEqual((row['result'], row['archive_status']), ('[PASSED]', 'failed'))
+        self.assertTrue(row['archive_path'].endswith('/v1.0.1/42/2/g4-current-postgresql-default/'))
+        self.assertNotIn('private', Path('archive', row['log_file']).read_text())
+
+    def test_logged_failure(self):
+        Path('test.log').write_text('[FAILED]')
+        self.assertEqual(case.collect(), 1)
+        self.assertEqual(json.loads(Path('result.json').read_text())['result'], '[FAILED]')

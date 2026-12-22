@@ -1,0 +1,95 @@
+name: Install previous release and prepare data
+
+on:
+  workflow_call:
+    inputs:
+      cluster-mode:
+        type: string
+        default: existing
+      existing-cluster-id:
+        type: string
+        required: true
+      group-prefix:
+        type: string
+        required: true
+      config-ref:
+        type: string
+        required: true
+      origin-attempt:
+        type: string
+        required: true
+      source-version:
+        type: string
+        required: true
+      cloud-provider:
+        type: string
+        required: true
+      region:
+        type: string
+        required: true
+      k8s-cluster-name:
+        type: string
+        required: true
+      artifact-name:
+        type: string
+        required: true
+      test:
+        type: string
+        required: true
+      pre:
+        type: string
+        required: true
+    outputs:
+      installed:
+        value: ${{ jobs.install.outputs.test-result }}
+      random-suffix:
+        value: ${{ jobs.install.outputs.random-suffix }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  install:
+    uses: ./.github/workflows/kubeblocks-test-pre.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ inputs.config-ref }}
+      origin-attempt: ${{ inputs.origin-attempt }}
+      source-version: ${{ inputs.source-version }}
+      cloud-provider: ${{ inputs.cloud-provider }}
+      region: ${{ inputs.region }}
+      k8s-cluster-name: ${{ inputs.k8s-cluster-name }}
+      artifact-name: ${{ inputs.artifact-name }}
+      test: ${{ inputs.test }}
+      test-type-name: ${{ fromJSON(inputs.test).name }}
+      case-key: ${{ fromJSON(inputs.test).case_key }}
+      random-suffix: ''
+    secrets: inherit
+
+  pre:
+    needs: install
+    if: needs.install.outputs.test-result == '[PASSED]' && inputs.pre != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(inputs.pre) }}
+    uses: ./.github/workflows/kubeblocks-test-pre.yml
+    with:
+      cluster-mode: ${{ inputs.cluster-mode }}
+      existing-cluster-id: ${{ inputs.existing-cluster-id }}
+      group-prefix: ${{ inputs.group-prefix }}
+      config-ref: ${{ inputs.config-ref }}
+      origin-attempt: ${{ inputs.origin-attempt }}
+      source-version: ${{ inputs.source-version }}
+      cloud-provider: ${{ inputs.cloud-provider }}
+      region: ${{ inputs.region }}
+      k8s-cluster-name: ${{ inputs.k8s-cluster-name }}
+      artifact-name: ${{ inputs.artifact-name }}
+      test: ${{ toJSON(matrix.test) }}
+      test-type-name: ${{ matrix.test.name }}
+      case-key: ${{ matrix.test.case_key }}
+      random-suffix: ${{ needs.install.outputs.random-suffix }}
+    secrets: inherit

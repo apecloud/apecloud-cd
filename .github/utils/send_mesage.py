@@ -12,6 +12,7 @@ def parse_cli_args():
     parser = argparse.ArgumentParser(description='Send test result message')
     parser.add_argument('--title', '-t', help='test title', default="")
     parser.add_argument('--result', '-r', help='test result', default="")
+    parser.add_argument('--result-file', help='KBCLI matrix result file in plan order')
     parser.add_argument('--url', '-u', help='webhook url', default="")
     parser.add_argument('--job-url', '-ju', help='github job url', default="")
     parser.add_argument('--send-type', '-st', help='test type', default="")
@@ -1510,7 +1511,26 @@ def _natural_name_key(item):
     return (priority, re.sub(r'(\d+)', lambda m: m.group(1).zfill(8), name).lower())
 
 
-def send_kbcli_message(url_v, result_v, title_v):
+def send_kbcli_file(url, path, title):
+    with open(path, encoding='utf-8') as source:
+        result = source.read().strip()
+    if result:
+        send_kbcli_message(url, result, title, matrix=True)
+
+
+def _send_kbcli_pages(url, title, header, rows):
+    pages = [[]]
+    for row in rows:
+        candidate = _serialize_feishu_card(f'{title} [999/999]', [header, *pages[-1], row])
+        if pages[-1] and _body_size(candidate) > FEISHU_TARGET_BYTES:
+            pages.append([])
+        pages[-1].append(row)
+    for index, page in enumerate(pages, 1):
+        page_title = title if len(pages) == 1 else f'{title} [{index}/{len(pages)}]'
+        _post_feishu_body(url, _serialize_feishu_card(page_title, [header, *page]))
+
+
+def send_kbcli_message(url_v, result_v, title_v, matrix=False):
     print("send message")
     json_results = []
     json_ret = {
@@ -1588,20 +1608,22 @@ def send_kbcli_message(url_v, result_v, title_v):
     json_results.append(json_ret)
 
     if result_v:
-        result_array = sorted(
-            (r for r in result_v.split("##") if r),
-            key=_natural_name_key,
-        )
+        result_array = [r for r in result_v.split('##') if r]
+        if not matrix:
+            result_array.sort(key=_natural_name_key)
         for results in result_array:
             if results:
-                summary_color = "red"
-                if "[PASSED]" in results:
-                    summary_color = "green"
-                ret_tmp = results.split("|")
-                if len(ret_tmp) < 8:
-                    ret = [ret_tmp[0], ret_tmp[1], "", "", "", "", "", "", ret_tmp[2]]
-                else:
-                    ret = ret_tmp
+                ret = results.split('|')
+                if len(ret) < 8:
+                    ret = ret[:2] + [''] * 6 + ret[2:3]
+                ret.extend([''] * (9 - len(ret)))
+                summary_color = 'green' if '[PASSED]' in ret[1] else 'red'
+                label = ret[0]
+                if re.fullmatch(r"https?://[^\s'\"<>]+", ret[8]):
+                    label = "<a href='" + ret[8] + "'>" + label + "</a>"
+                elif '日志链接异常' in ret[7]:
+                    label += '（日志链接异常）'
+                    ret[7] = ret[7].replace('日志链接异常', '').strip()
 
                 if ret[4] == "":
                     result_status = "<font color='" + summary_color + "'>" + ret[1] + "</font>"
@@ -1621,7 +1643,7 @@ def send_kbcli_message(url_v, result_v, title_v):
                             "elements": [
                                 {
                                     "tag": "markdown",
-                                    "content": "<a href='" + ret[8] + "'>" + ret[0] + "</a>",
+                                    "content": label,
                                     "text_align": "center"
                                 }
                             ]
@@ -1681,6 +1703,9 @@ def send_kbcli_message(url_v, result_v, title_v):
                     ],
                 }
                 json_results.append(json_ret)
+
+    if matrix:
+        return _send_kbcli_pages(url_v, title_v, json_results[0], json_results[1:])
 
     card = json.dumps({
         "header": {
@@ -2272,7 +2297,10 @@ if __name__ == '__main__':
     elif send_type == "check-addon-version":
         send_check_addon_version_message(url, result, title)
     elif send_type == "kbcli":
-        send_kbcli_message(url, result, title)
+        if args.result_file:
+            send_kbcli_file(url, args.result_file, title)
+        else:
+            send_kbcli_message(url, result, title)
     elif send_type == "playwright":
         send_playwright_message(url, result, title, job_url)
     else:

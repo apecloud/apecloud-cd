@@ -1,0 +1,65 @@
+name: Verify dedicated KubeBlocks context
+description: Select the registered slot, configure exec authentication and verify identity
+inputs:
+  kubeconfig:
+    description: Selected slot only
+    required: true
+  aws-id:
+    required: false
+    description: AWS exec identity
+  aws-secret:
+    required: false
+    description: AWS exec credential
+  google:
+    required: false
+    description: GKE exec credential
+  azure:
+    required: false
+    description: AKS exec credential
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KUBECONFIG_SECRET_VALUE: ${{ inputs.kubeconfig }}
+      run: |
+        set -euo pipefail
+        set +x
+        umask 077
+        : "${KUBECONFIG_SECRET_VALUE:?Missing selected kubeconfig}"
+        export KUBECONFIG="$RUNNER_TEMP/kb-slot.config"
+        printf '%s' "$KUBECONFIG_SECRET_VALUE" > "$KUBECONFIG"
+        unset KUBECONFIG_SECRET_VALUE
+        chmod 600 "$KUBECONFIG"
+        echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+        kubectl config current-context >/dev/null
+        plugin=$(kubectl config view --minify -o jsonpath='{.users[0].user.exec.command}')
+        case "$plugin" in
+          ''|aws|gke-gcloud-auth-plugin|kubelogin) echo "KB_EXEC=$plugin" >> "$GITHUB_ENV" ;;
+          *) echo 'Unsupported kubeconfig exec plugin' >&2; exit 1 ;;
+        esac
+    - uses: aws-actions/configure-aws-credentials@v4.1.0
+      if: env.KB_EXEC == 'aws'
+      with:
+        aws-access-key-id: ${{ inputs.aws-id }}
+        aws-secret-access-key: ${{ inputs.aws-secret }}
+        aws-region: ${{ env.REGION }}
+    - uses: google-github-actions/auth@v2
+      if: env.KB_EXEC == 'gke-gcloud-auth-plugin'
+      with:
+        credentials_json: ${{ inputs.google }}
+    - uses: google-github-actions/setup-gcloud@v2
+      if: env.KB_EXEC == 'gke-gcloud-auth-plugin'
+      with:
+        install_components: gke-gcloud-auth-plugin
+    - uses: azure/login@v2
+      if: env.KB_EXEC == 'kubelogin'
+      with:
+        creds: ${{ inputs.azure }}
+        environment: ${{ env.CLOUD_PROVIDER == 'aks-cn' && 'azurechinacloud' || 'azurecloud' }}
+    - uses: azure/use-kubelogin@v1
+      if: env.KB_EXEC == 'kubelogin'
+      with:
+        kubelogin-version: v0.2.10
+    - shell: bash
+      run: python3 .github/utils/kubeblocks_cluster.py identity

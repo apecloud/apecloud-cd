@@ -1,0 +1,936 @@
+# Ordering follows .github/archive/20261221. A pre override replaces current filters.
+# Service rows bind to an explicit (id, source variant), in dispatch order.
+engines:
+- {id: 0, enabled: false, name: install-kubeblocks, status: flow}
+- id: 1
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: apecloud-mysql
+    variant: default
+    stages: [pre, current]
+    args: ''
+- id: 2
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: postgresql
+    aliases: [PostgreSQL 默认]
+    variant: default
+    stages: [pre, current]
+    args: ''
+  - name: postgresql-etcd
+    aliases: [PostgreSQL 外部 etcd]
+    variant: etcd
+    stages: [pre, current]
+    args: --external-etcd true
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 5
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: redis
+    aliases: [Redis 默认]
+    variant: default
+    stages: [pre, current]
+    args: ''
+- id: 6
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: mongodb
+    variant: default
+    stages: [pre, current]
+    args: ''
+- id: 67
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: mongodb-shard
+    aliases: [mongodb-sharding]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 7
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: kafka
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5.]
+- id: 8
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: pulsar
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5.]
+- id: 9
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: weaviate
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5.]
+- id: 10
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: qdrant
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5.]
+- id: 11
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: greptimedb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 12
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: nebula
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 13
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: risingwave
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 14
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: starrocks
+    aliases: [starrocks(ce)]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 15
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: etcd
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 16
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: oceanbase
+    aliases: [oceanbase(ce)]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 18
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: orioledb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 20
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: vanilla-pg
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 21
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: asmysql
+    variant: default
+    stages: [pre, current]
+    args: ''
+    aliases: [mysql]
+    current:
+      exclude-versions: [v0.5., v0.6.]
+  - name: asmysql-proxy
+    variant: proxy
+    stages: [pre, current]
+    args: --enable-proxy true
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+  - name: asmysql-orc
+    variant: orc
+    stages: [pre, current]
+    args: --enable-orchestrator true
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+  - name: asmysql-orc-proxy
+    variant: orc-proxy
+    stages: [pre, current]
+    args: --enable-proxy true --enable-orchestrator true
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 23
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: polardbx
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+      exclude-on:
+        version: v1.
+        providers: [eks, aks]
+- id: 24
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: opensearch
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 25
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: elasticsearch
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 27
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: tdengine
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 28
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: milvus
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 29
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: clickhouse
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 32
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: zookeeper
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 33
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: mariadb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6.]
+- id: 34
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: tidb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7.]
+- id: 36
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: oracle
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7.]
+    pre-name: oracle
+- id: 38
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: influxdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7.]
+- id: 41
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: doris
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 43
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: mogdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7.]
+- id: 44
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: oceanbase-ent
+    aliases: [oceanbase(ent)]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 45
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: starrocks-ent
+    aliases: [starrocks(ent)]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 47
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: yashandb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 48
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: redis-cluster
+    aliases: [Redis 集群]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7.]
+- id: 49
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: camellia-redis-proxy
+    variant: default
+    stages: [current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 51
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: minio
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 52
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: orchestrator
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 53
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: rabbitmq
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 54
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: loki
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 55
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: victoria-metrics
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 75
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: victoria-logs
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 56
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: gaussdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 57
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: damengdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 58
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: kingbase
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+      exclude-on:
+        version: v0.9.
+        providers: [aks]
+- id: 59
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: vastbase
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+      exclude-providers: [eks]
+    pre:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+      exclude-providers: [eks]
+- id: 60
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: mssql
+    aliases: [mssql(sqlserver)]
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 61
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: rocketmq
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 66
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: greatdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 68
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: hadoop
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 69
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: hive
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 70
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: oceanbase-proxy
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8.]
+- id: 71
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: nacos
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 72
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: vault
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 73
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: foundationdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+      exclude-providers: [aks]
+    pre:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 74
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: selectdb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+      exclude-providers: [aks]
+    pre:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 76
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: he3sql
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 77
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: rustfs
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 78
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: seaweedfs
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 79
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: valkey
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 80
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: polardb-pg
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 81
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: pgpool
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 82
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: oceanbase-pingan
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 83
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: dolphindb
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 84
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: oceanbase-ocp
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 85
+  enabled: true
+  category: community
+  storage: default
+  variants:
+  - name: pgbouncer
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 86
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: proxysql
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 87
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: inforsuite-redis
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- id: 88
+  enabled: true
+  category: enterprise
+  storage: default
+  variants:
+  - name: inforsuite-redis-cluster
+    variant: default
+    stages: [pre, current]
+    args: ''
+    current:
+      exclude-versions: [v0.5., v0.6., v0.7., v0.8., v0.9.]
+- {id: 3, enabled: false, name: kubeblocks upgrade, status: flow}
+- {id: 4, enabled: false, name: playground, status: reserved}
+- {id: 17, enabled: false, name: foxlake, status: disabled}
+- {id: 19, enabled: false, name: oracle-mysql, status: disabled}
+- {id: 22, enabled: false, name: openldap, status: disabled}
+- {id: 26, enabled: false, name: vllm, status: disabled}
+- {id: 30, enabled: false, name: pika, status: disabled}
+- {id: 31, enabled: false, name: ggml, status: disabled}
+- {id: 35, enabled: false, name: xinference, status: disabled}
+- {id: 37, enabled: false, name: opengauss, status: disabled}
+- {id: 39, enabled: false, name: flink, status: disabled}
+- {id: 40, enabled: false, name: solr, status: disabled}
+- {id: 42, enabled: false, name: halo, status: disabled}
+- {id: 46, enabled: false, name: apecloud-postgresql, status: disabled}
+- {id: 50, enabled: false, name: dmdb, status: disabled}
+- {id: 62, enabled: false, name: gbase, status: reserved}
+- {id: 63, enabled: false, name: goldendb, status: disabled}
+- {id: 64, enabled: false, name: tdsql, status: disabled}
+- {id: 65, enabled: false, name: greatsql, status: disabled}
+service:
+- {id: 2, source: default, name: postgresql-18, variant: '18', args: --service-version 18}
+- {id: 2, source: default, name: postgresql-17, variant: '17', args: --service-version 17}
+- {id: 2, source: default, name: postgresql-16, variant: '16', args: --service-version 16}
+- {id: 2, source: default, name: postgresql-15, variant: '15', args: --service-version 15}
+- {id: 2, source: default, name: postgresql-14, variant: '14', args: --service-version 14}
+- {id: 2, source: default, name: postgresql-13, variant: '13', args: --service-version 13}
+- {id: 2, source: default, name: postgresql-12, variant: '12', args: --service-version 12}
+- {id: 5, source: default, name: redis-8-10, variant: 8-10, args: --service-version 8.10}
+- {id: 5, source: default, name: redis-8-8, variant: 8-8, args: --service-version 8.8}
+- {id: 5, source: default, name: redis-8-6, variant: 8-6, args: --service-version 8.6}
+- {id: 5, source: default, name: redis-8-4, variant: 8-4, args: --service-version 8.4}
+- {id: 5, source: default, name: redis-8-2, variant: 8-2, args: --service-version 8.2}
+- {id: 5, source: default, name: redis-8-0, variant: 8-0, args: --service-version 8.0}
+- {id: 5, source: default, name: redis-7-4, variant: 7-4, args: --service-version 7.4}
+- {id: 5, source: default, name: redis-7-2, variant: 7-2, args: --service-version 7.2}
+- {id: 5, source: default, name: redis-7-0, variant: 7-0, args: --service-version 7.0}
+- {id: 5, source: default, name: redis-6-2, variant: 6-2, args: --service-version 6.2}
+- {id: 48, source: default, name: redis-cluster-8-6, variant: 8-6, args: --service-version 8.6}
+- {id: 48, source: default, name: redis-cluster-8-4, variant: 8-4, args: --service-version 8.4}
+- {id: 48, source: default, name: redis-cluster-8-2, variant: 8-2, args: --service-version 8.2}
+- {id: 48, source: default, name: redis-cluster-8-0, variant: 8-0, args: --service-version 8.0}
+- {id: 48, source: default, name: redis-cluster-7-4, variant: 7-4, args: --service-version 7.4}
+- {id: 48, source: default, name: redis-cluster-7-2, variant: 7-2, args: --service-version 7.2}
+- {id: 48, source: default, name: redis-cluster-7-0, variant: 7-0, args: --service-version 7.0}
+- {id: 6, source: default, name: mongodb-8, variant: '8', args: --service-version 8}
+- {id: 6, source: default, name: mongodb-7, variant: '7', args: --service-version 7}
+- {id: 6, source: default, name: mongodb-6, variant: '6', args: --service-version 6}
+- {id: 6, source: default, name: mongodb-5, variant: '5', args: --service-version 5}
+- {id: 6, source: default, name: mongodb-4, variant: '4', args: --service-version 4}
+- {id: 67, source: default, name: mongodb-shard-8, variant: '8', args: --service-version 8}
+- {id: 67, source: default, name: mongodb-shard-7, variant: '7', args: --service-version 7}
+- {id: 67, source: default, name: mongodb-shard-6, variant: '6', args: --service-version 6}
+- {id: 67, source: default, name: mongodb-shard-5, variant: '5', args: --service-version 5}
+- {id: 67, source: default, name: mongodb-shard-4, variant: '4', args: --service-version 4}
+- {id: 7, source: default, name: kafka-combined, variant: 3-combined-monitor, args: --service-version 3 --topology combined_monitor}
+- {id: 7, source: default, name: kafka-separated, variant: 3-separated-monitor, args: --service-version 3 --topology separated_monitor}
+- {id: 8, source: default, name: pulsar-4, variant: '4', args: --service-version 4}
+- {id: 8, source: default, name: pulsar-3, variant: '3', args: --service-version 3}
+- {id: 8, source: default, name: pulsar-2, variant: '2', args: --service-version 2}
+- {id: 12, source: default, name: nebula-3-8, variant: v3-8, args: --service-version v3.8}
+- {id: 12, source: default, name: nebula-3-5, variant: v3-5, args: --service-version v3.5}
+- {id: 15, source: default, name: etcd-3-6, variant: 3-6, args: --service-version 3.6}
+- {id: 15, source: default, name: etcd-3-5, variant: 3-5, args: --service-version 3.5}
+- {id: 21, source: default, name: asmysql-8-4, variant: 8-4, args: --service-version 8.4}
+- {id: 21, source: default, name: asmysql-8-0, variant: 8-0, args: --service-version 8.0}
+- {id: 21, source: default, name: asmysql-5-7, variant: 5-7, args: --service-version 5.7}
+- {id: 25, source: default, name: elasticsearch-9, variant: '9', args: --service-version 9}
+- {id: 25, source: default, name: elasticsearch-8, variant: '8', args: --service-version 8}
+- {id: 25, source: default, name: elasticsearch-7, variant: '7', args: --service-version 7}
+- {id: 25, source: default, name: elasticsearch-6, variant: '6', args: --service-version 6}
+- {id: 27, source: default, name: tdengine-3-3-8, variant: 3-3-8, args: --service-version 3.3.8}
+- {id: 27, source: default, name: tdengine-3-3-7, variant: 3-3-7, args: --service-version 3.3.7}
+- {id: 27, source: default, name: tdengine-3-3-6, variant: 3-3-6, args: --service-version 3.3.6}
+- {id: 28, source: default, name: milvus-2-6, variant: 2-6, args: --service-version 2.6}
+- {id: 28, source: default, name: milvus-2-5, variant: 2-5, args: --service-version 2.5}
+- {id: 28, source: default, name: milvus-2-3, variant: v2-3, args: --service-version v2.3}
+- {id: 29, source: default, name: clickhouse-25, variant: '25', args: --service-version 25}
+- {id: 29, source: default, name: clickhouse-24, variant: '24', args: --service-version 24}
+- {id: 29, source: default, name: clickhouse-22, variant: '22', args: --service-version 22}
+- {id: 32, source: default, name: zookeeper-3-9, variant: 3-9, args: --service-version 3.9}
+- {id: 32, source: default, name: zookeeper-3-8, variant: 3-8, args: --service-version 3.8}
+- {id: 32, source: default, name: zookeeper-3-7, variant: 3-7, args: --service-version 3.7}
+- {id: 32, source: default, name: zookeeper-3-6, variant: 3-6, args: --service-version 3.6}
+- {id: 33, source: default, name: mariadb-12, variant: '12', args: --service-version 12}
+- {id: 33, source: default, name: mariadb-11, variant: '11', args: --service-version 11}
+- {id: 33, source: default, name: mariadb-10, variant: '10', args: --service-version 10}
+- {id: 34, source: default, name: tidb-8, variant: '8', args: --service-version 8}
+- {id: 34, source: default, name: tidb-7, variant: '7', args: --service-version 7}
+- {id: 34, source: default, name: tidb-6, variant: '6', args: --service-version 6}
+- {id: 36, source: default, name: oracle-19, variant: '19', args: --service-version 19}
+- {id: 36, source: default, name: oracle-12, variant: '12', args: --service-version 12}
+- {id: 41, source: default, name: doris-4, variant: '4', args: --service-version 4}
+- {id: 41, source: default, name: doris-2, variant: '2', args: --service-version 2}
+- {id: 44, source: default, name: oceanbase-ent-distribution, variant: 4-2-3-distribution, args: --service-version 4.2 --replicas 3 --topology distribution}
+- {id: 44, source: default, name: oceanbase-ent-replication, variant: 4-2-2-replication, args: --service-version 4.2 --replicas 2 --topology replication}
+- {id: 45, source: default, name: starrocks-ent-4-0, variant: 4-0, args: --service-version 4.0}
+- {id: 45, source: default, name: starrocks-ent-3-5, variant: 3-5, args: --service-version 3.5}
+- {id: 45, source: default, name: starrocks-ent-3-4, variant: 3-4, args: --service-version 3.4}
+- {id: 45, source: default, name: starrocks-ent-3-3, variant: 3-3, args: --service-version 3.3}
+- {id: 45, source: default, name: starrocks-ent-3-2, variant: 3-2, args: --service-version 3.2}
+- {id: 51, source: default, name: minio-2025, variant: '2025', args: --service-version 2025}
+- {id: 51, source: default, name: minio-2024, variant: '2024', args: --service-version 2024}
+- {id: 53, source: default, name: rabbitmq-4-3, variant: 4-3, args: --service-version 4.3}
+- {id: 53, source: default, name: rabbitmq-4-2, variant: 4-2, args: --service-version 4.2}
+- {id: 53, source: default, name: rabbitmq-4-1, variant: 4-1, args: --service-version 4.1}
+- {id: 53, source: default, name: rabbitmq-4-0, variant: 4-0, args: --service-version 4.0}
+- {id: 53, source: default, name: rabbitmq-3-13, variant: 3-13, args: --service-version 3.13}
+- {id: 53, source: default, name: rabbitmq-3-12, variant: 3-12, args: --service-version 3.12}
+- {id: 53, source: default, name: rabbitmq-3-11, variant: 3-11, args: --service-version 3.11}
+- {id: 53, source: default, name: rabbitmq-3-10, variant: 3-10, args: --service-version 3.10}
+- {id: 53, source: default, name: rabbitmq-3-9, variant: 3-9, args: --service-version 3.9}
+- {id: 53, source: default, name: rabbitmq-3-8, variant: 3-8, args: --service-version 3.8}
+- {id: 58, source: default, name: kingbase-9-3, variant: 9-3, args: --service-version 9.3}
+- {id: 58, source: default, name: kingbase-9-2, variant: 9-2, args: --service-version 9.2}
+- {id: 58, source: default, name: kingbase-8, variant: '8', args: --service-version 8}
+- {id: 60, source: default, name: mssql-2025, variant: '2025', args: --service-version 2025}
+- {id: 60, source: default, name: mssql-2022, variant: '2022', args: --service-version 2022}
+- {id: 60, source: default, name: mssql-2019, variant: '2019', args: --service-version 2019}
+- {id: 61, source: default, name: rocketmq-dledger, variant: '3', args: --replicas 3}
+- {id: 61, source: default, name: rocketmq-master-slave, variant: '2', args: --replicas 2}
+- {id: 69, source: default, name: hive-4-0, variant: 4-0, args: --service-version 4.0}
+- {id: 69, source: default, name: hive-3-1, variant: 3-1, args: --service-version 3.1}
+- {id: 71, source: default, name: nacos-3-2, variant: 3-2, args: --service-version 3.2}
+- {id: 71, source: default, name: nacos-3-1, variant: 3-1, args: --service-version 3.1}
+- {id: 71, source: default, name: nacos-2-4, variant: 2-4, args: --service-version 2.4}
+- {id: 74, source: default, name: selectdb-4, variant: '4', args: --service-version 4}
+- {id: 74, source: default, name: selectdb-3, variant: '3', args: --service-version 3}
+- {id: 82, source: default, name: oceanbase-pingan-1f, variant: 4-1f, args: --service-version 4 --topology 1f}
+- {id: 82, source: default, name: oceanbase-pingan-2f1a, variant: 4-2f1a, args: --service-version 4 --topology 2f1a}
