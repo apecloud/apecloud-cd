@@ -1,0 +1,288 @@
+name: KubeBlocks E2E Test Pre
+
+on:
+  workflow_call:
+    inputs:
+      cloud-provider:
+        description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks/aks-cn)'
+        type: string
+        required: false
+        default: 'eks'
+      release-version:
+        description: 'kubeblocks release version'
+        type: string
+        required: false
+        default: 'latest'
+      test-type:
+        description: 'test type (0:install 1:mysql 2:postgresql 5:redis 6:mongodb)'
+        type: string
+        required: false
+        default: '0'
+      test-type-name:
+        description: 'test type name (0:install 1:mysql 2:postgresql 5:redis 6:mongodb)'
+        type: string
+        required: false
+        default: 'install'
+      test-args:
+        description: 'test args'
+        type: string
+        required: false
+        default: ''
+      region:
+        description: 'k8s region name'
+        type: string
+        required: false
+        default: ''
+      k8s-cluster-name:
+        description: 'k8s cluster name'
+        type: string
+        required: false
+        default: ''
+      artifact-name:
+        description: 'terraform artifact name'
+        type: string
+        required: false
+        default: ''
+      random-suffix:
+        description: 'cluster random suffix'
+        type: string
+        required: false
+        default: ''
+      branch-name:
+        description: 'testinfra branch name'
+        type: string
+        required: false
+        default: 'main'
+    outputs:
+      test-result:
+        description: "test result"
+        value: ${{ jobs.kbcli-test-pre.outputs.test-result }}
+      random-suffix:
+        description: "random suffix"
+        value: ${{ jobs.kbcli-test-pre.outputs.random-suffix }}
+      test-result-report:
+        description: "test result report"
+        value: ${{ jobs.kbcli-test-pre.outputs.test-result-report }}
+
+env:
+  GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+  GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+  AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+  AZURE_CREDENTIALS_CN: ${{ secrets.AZURE_CREDENTIALS_CN }}
+  HELM_VERSION: "v3.16.3"
+  JIHULAB_ACCESS_TOKEN: ${{ secrets.GITLAB_ACCESS_TOKEN }}
+  JIHULAB_ACCESS_USER: ${{ secrets.GITLAB_ACCESS_USER }}
+  DOCKER_USER: ${{ secrets.DOCKER_REGISTRY_USER }}
+  DOCKER_PASSWORD: ${{ secrets.DOCKER_REGISTRY_PASSWORD }}
+  ALIYUN_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+  ALIYUN_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+  CLOUD_LICENSE: ${{ secrets.CLOUD_LICENSE }}
+
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  kbcli-test-pre:
+    name: ${{ inputs.test-type-name }}
+    runs-on: ubuntu-latest
+    outputs:
+      test-result: ${{ steps.kbcli_test.outputs.test-result }}
+      random-suffix: ${{ steps.kbcli_test.outputs.random-suffix }}
+      test-result-report: ${{ steps.test_result_report.outputs.test-result-report }}
+    steps:
+      - name: checkout testinfra
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/testinfra
+          ref: ${{ inputs.branch-name }}
+          path: ./
+          token: ${{ env.GITHUB_TOKEN }}
+
+      - name: Checkout kubeblocks-addons Code
+        uses: actions/checkout@v4
+        with:
+          repository: apecloud/kubeblocks-addons
+          path: kubeblocks-addons
+          token:  ${{ env.GITHUB_TOKEN }}
+
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - uses: azure/setup-kubectl@v3
+        with:
+          version: "v1.28.3"
+
+      - uses: aws-actions/setup-sam@v2
+        if: ${{ inputs.cloud-provider == 'eks' }}
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v4.1.0
+        if: ${{ inputs.cloud-provider == 'eks' && env.AWS_ACCESS_KEY_ID != '' && env.AWS_SECRET_ACCESS_KEY != '' }}
+        with:
+          aws-access-key-id: ${{ env.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          aws-region: "${{ inputs.region }}"
+
+      - if: ${{ inputs.cloud-provider == 'gke' && env.GOOGLE_CREDENTIALS != '' }}
+        id: 'auth'
+        name: 'Authenticate to Google Cloud'
+        uses: 'google-github-actions/auth@v2.1.8'
+        with:
+          credentials_json: '${{ env.GOOGLE_CREDENTIALS }}'
+
+      - name: Setup gcloud
+        if: ${{ inputs.cloud-provider == 'gke' }}
+        uses: google-github-actions/setup-gcloud@v1
+
+      - name: setup gke-gcloud-auth-plugin
+        if: ${{ inputs.cloud-provider == 'gke' }}
+        uses: simenandre/setup-gke-gcloud-auth-plugin@v1
+
+      - name: get gke credential
+        if: ${{ inputs.cloud-provider == 'gke' && inputs.k8s-cluster-name != '' && inputs.region != '' }}
+        run: |
+          gcloud container clusters get-credentials ${{ inputs.k8s-cluster-name }} \
+              --zone ${{ inputs.region }} \
+              --project ${{ vars.GOOGLE_PROJECT }}
+
+      - if: ${{ inputs.cloud-provider == 'aks' && env.AZURE_CREDENTIALS != '' }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ env.AZURE_CREDENTIALS }}
+
+      - if: ${{ inputs.cloud-provider == 'aks-cn' && env.AZURE_CREDENTIALS_CN != '' }}
+        uses: azure/login@v2
+        with:
+          creds: ${{ env.AZURE_CREDENTIALS_CN }}
+          environment: azurechinacloud
+
+      - if: ${{ (inputs.cloud-provider == 'aks' && env.AZURE_CREDENTIALS != '') || (inputs.cloud-provider == 'aks-cn' && env.AZURE_CREDENTIALS_CN != '') }}
+        uses: azure/aks-set-context@v3
+        with:
+          resource-group: '${{ inputs.k8s-cluster-name }}-group'
+          cluster-name: '${{ inputs.k8s-cluster-name }}'
+
+      - name: download vke artifact
+        if:  ${{ inputs.cloud-provider == 'vke' && contains(inputs.region, 'cn-') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ./volcengine/vke-cicd-cn
+
+      - name: download vke artifact
+        if:  ${{ inputs.cloud-provider == 'vke' && !contains(inputs.region, 'cn-') }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ./volcengine/vke-cicd
+
+      - name: Configure K8S Context
+        if: ${{ inputs.cloud-provider == 'vke' }}
+        run: |
+          if [[ "${{ inputs.region }}" == "cn-"* ]]; then
+              cd ./volcengine/vke-cicd-cn
+          else
+              cd ./volcengine/vke-cicd
+          fi
+          K8S_CLUSTER_KUBECONFIG="$(cat terraform.tfstate | yq eval '.resources[].instances.[].attributes.kubeconfigs[].kubeconfig' | base64 -d)"
+          mkdir -p $HOME/.kube
+          touch $HOME/.kube/config
+          echo "${K8S_CLUSTER_KUBECONFIG}" > $HOME/.kube/config
+          chmod 600 $HOME/.kube/config
+
+      - name: run test ${{ inputs.test-type-name }}
+        id: kbcli_test
+        run: |
+          if [[ -d kubeblocks-addons/examples ]]; then
+              cp -r kubeblocks-addons/examples ./
+          fi
+          
+          export TZ='Asia/Shanghai'
+          file_log="$(date +%Y-%m-%d-%T)".log
+          touch ${file_log}
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> ${file_log}
+          echo 'FILE_LOG='${file_log} >> $GITHUB_ENV
+          
+          KB_VERSION=$( bash .github/utils/get_kb_latest_version.sh \
+              ${{ inputs.release-version }} )
+          
+          echo "k8s-cluster-name:${{ inputs.k8s-cluster-name }}"
+          cmd="bash .github/utils/kbcli-pre-test.sh "
+          cmd="${cmd} --type '${{ inputs.test-type }}' "
+          
+          if [[ -n "${KB_VERSION}" ]]; then
+              cmd="${cmd} --kubeblocks-version '${KB_VERSION}' "
+          fi
+          
+          if [[ -n "${{ inputs.random-suffix }}" ]]; then
+              cmd="${cmd} --random-suffix '${{ inputs.random-suffix }}' "
+          fi
+          
+          if [[ -n "${{ inputs.region }}" ]]; then
+              cmd="${cmd} --region '${{ inputs.region }}' "
+          fi
+          
+          if [[ -n "${{ inputs.cloud-provider }}" ]]; then
+              cmd="${cmd} --cloud-provider  '${{ inputs.cloud-provider }}' "
+          fi
+          
+          if [[ -n "${{ inputs.k8s-cluster-name }}" ]]; then
+              cmd="${cmd} --cluster-name '${{ inputs.k8s-cluster-name }}' "
+          fi
+          
+          common_cmd=""
+          if [[ "${{ inputs.test-args }}" != *"--generate-output"* && "${{ inputs.test-args }}" != *"--only-kubectl"* && "${{ inputs.test-args }}" != *"--ape-local"* ]]; then
+              common_cmd=" --generate-output true "
+          fi
+          
+          if [[ -n "${{ env.AWS_ACCESS_KEY_ID }}" && -n "${{ env.AWS_SECRET_ACCESS_KEY }}" ]]; then
+              if [[ "${KB_VERSION}" != "0.5."* && "${KB_VERSION}" != "0.6."* && "${KB_VERSION}" != "0.7."* && "${KB_VERSION}" != "0.8."* && -n "${{ env.JIHULAB_ACCESS_TOKEN }}" ]]; then
+                  cmd="${cmd} --args '${{ inputs.test-args }} ${common_cmd} --aws-access-key-id ${{ env.AWS_ACCESS_KEY_ID }} --aws-secret-access-key ${{ env.AWS_SECRET_ACCESS_KEY }} --jihulab-token ${{ env.JIHULAB_ACCESS_TOKEN }}' "
+              else
+                  cmd="${cmd} --args '${{ inputs.test-args }} ${common_cmd} --aws-access-key-id ${{ env.AWS_ACCESS_KEY_ID }} --aws-secret-access-key ${{ env.AWS_SECRET_ACCESS_KEY }}' "
+              fi
+          else
+              if [[ "${KB_VERSION}" != "0.5."* && "${KB_VERSION}" != "0.6."* && "${KB_VERSION}" != "0.7."* && "${KB_VERSION}" != "0.8."* && -n "${{ env.JIHULAB_ACCESS_TOKEN }}" ]]; then
+                  cmd="${cmd} --args '${{ inputs.test-args }} ${common_cmd} --jihulab-token ${{ env.JIHULAB_ACCESS_TOKEN }}' "
+              else
+                  cmd="${cmd} --args '${{ inputs.test-args }} ${common_cmd}' "
+              fi
+          fi
+          echo "Running kbcli pre-tests"
+          eval "$cmd" | tee -a ${file_log}
+          
+          RANDOM_SUFFIX=""
+          if [[ "${{ inputs.test-type }}" == "0" ]]; then
+              RANDOM_SUFFIX="$( grep "\[RANDOM-SUFFIX\]" ${file_log}|| true )"
+              RANDOM_SUFFIX=${RANDOM_SUFFIX#*"[RANDOM-SUFFIX]"}      
+              RANDOM_SUFFIX=${RANDOM_SUFFIX%"[RANDOM-SUFFIX]"*}
+          fi
+          echo random-suffix=$RANDOM_SUFFIX >> $GITHUB_OUTPUT
+          
+          test_ret="$( grep "\[FAILED\]" ${file_log} || true )"
+          if [[ -n "$test_ret" ]]; then
+              echo test-result=[FAILED] >> $GITHUB_OUTPUT
+              exit 1
+          else
+              echo test-result=[PASSED] >> $GITHUB_OUTPUT
+          fi
+
+      - name: test result report
+        if: ${{ always() }}
+        id: test_result_report
+        run: |
+          test_result_report_output_file_log="test-result-report-output.log"
+          if [[ -f "${test_result_report_output_file_log}" ]]; then
+              test_result_report=""
+              test_result_report_tmp="$(cat "${test_result_report_output_file_log}")"
+              test_result_report="$(echo "${test_result_report_tmp}")"
+              echo "$test_result_report"
+              echo test-result-report="${test_result_report}" >> $GITHUB_OUTPUT
+          fi
