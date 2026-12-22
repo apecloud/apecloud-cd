@@ -37,6 +37,7 @@ on:
 
 env:
   ACK_KUBECONFIG_DEV: ${{ secrets.ACK_KUBECONFIG_DEV }}
+  ACK_KUBECONFIG_DEMO: ${{ secrets.ACK_KUBECONFIG_DEMO }}
   GITHUB_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
   CLOUD_ENV_NAME: ${{ inputs.CLOUD_ENV_NAME }}
   DEPLOY_RESULT: 0
@@ -80,6 +81,9 @@ jobs:
           case "$CLOUD_ENV_NAME" in
               dev)
                   echo '${{ env.ACK_KUBECONFIG_DEV }}' > $HOME/.kube/config
+              ;;
+              demo)
+                  echo '${{ env.ACK_KUBECONFIG_DEMO }}' > $HOME/.kube/config
               ;;
               *)
                   SKIP_DEPLOY=1
