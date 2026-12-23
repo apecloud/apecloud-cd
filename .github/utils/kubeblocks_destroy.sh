@@ -363,7 +363,7 @@ disable_addons() {
   local namespace
   local release
   local addons
-  local addon_cr
+  local addon_cr uninstall_error remaining
 
   output=$(list_releases '^kb-addon-' 2>&1) || {
     printf '%s\n' "$output" >&2
@@ -385,6 +385,8 @@ disable_addons() {
       # values because an old chart may no longer be available in the repo.
       log "uninstall addon CR $addon"
       kbcli addon uninstall "$addon" --auto-approve || return 1
+      # The controller may already have removed the release listed above.
+      output=$(list_releases '^kb-addon-') || return 1
     fi
 
     # Direct Helm installs have no Addon CR. Uninstall the release by its
@@ -392,7 +394,17 @@ disable_addons() {
     while read -r namespace; do
       [ -n "$namespace" ] || continue
       log "uninstall Helm release $namespace/$release"
-      helm uninstall -n "$namespace" "$release" --ignore-not-found || return 1
+      if uninstall_error=$(helm uninstall -n "$namespace" "$release" --ignore-not-found 2>&1); then
+        [ -z "$uninstall_error" ] || printf '%s\n' "$uninstall_error"
+        continue
+      fi
+      printf '%s\n' "$uninstall_error" >&2
+      # --ignore-not-found does not cover a release disappearing during purge.
+      [[ $uninstall_error == *'uninstallation completed with 1 error(s): uninstall: Failed to purge the release: release: not found' ]] || return 1
+      remaining=$(list_releases "^${release}$") || return 1
+      remaining=$(awk -v name="$release" -v ns="$namespace" '$1 == name && $2 == ns' <<< "$remaining") || return 1
+      [ -z "$remaining" ] || return 1
+      log "verified Helm release $namespace/$release already removed"
     done < <(printf '%s\n' "$output" | awk -v release="$release" '$1 == release {print $2}')
   done <<< "$addons"
 }

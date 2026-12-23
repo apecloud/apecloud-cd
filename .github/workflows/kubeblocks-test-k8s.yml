@@ -245,6 +245,7 @@ jobs:
     outputs:
       server_version: ${{ steps.metadata.outputs.server_version }}
       node_arch: ${{ steps.metadata.outputs.node_arch }}
+      installation: ${{ steps.setup.outputs.installation }}
     if: ${{ !inputs.dry-run && needs.prepare.outputs.active == 'true' }}
     runs-on: ubuntu-latest
     env:
@@ -297,8 +298,12 @@ jobs:
             exit 1
           fi
           python3 .github/utils/kubeblocks_preflight.py
-      - name: Invalidate the old installation and clean once
+      - name: Reuse matching KubeBlocks or reset the cluster
+        id: setup
         if: inputs.cluster-mode == 'existing' && steps.capacity.outcome == 'success'
+        env:
+          KB_VERSION: ${{ needs.prepare.outputs.kb_version }}
+          KB_PRE_VERSION: ${{ needs.prepare.outputs.kb_pre_version }}
         run: python3 .github/utils/kubeblocks_cluster.py reset
       - name: Remove runner credentials
         if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'
@@ -392,8 +397,9 @@ jobs:
           PY
 
   target:
-    needs: [prepare, provision, previous, eligible]
+    needs: [prepare, provision, preflight, previous, eligible]
     if: >-
+      (inputs.cluster-mode == 'terraform' || needs.preflight.outputs.installation == 'install') &&
       always() && !cancelled() && !inputs.dry-run && needs.eligible.result == 'success' &&
       needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != '' &&
       needs.eligible.outputs.attempt != ''
@@ -420,7 +426,9 @@ jobs:
     needs: [prepare, provision, preflight, eligible, target]
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
-      needs.target.result == 'success' && needs.target.outputs.test-result == '[PASSED]' &&
+      needs.eligible.result == 'success' &&
+      ((needs.preflight.outputs.installation == 'reuse' && needs.target.result == 'skipped') ||
+       (needs.target.result == 'success' && needs.target.outputs.test-result == '[PASSED]')) &&
       needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != '' &&
       needs.eligible.outputs.attempt != ''
     strategy:
@@ -453,6 +461,7 @@ jobs:
     if: always() && !inputs.dry-run && needs.prepare.result == 'success' && needs.prepare.outputs.active == 'true'
     runs-on: ubuntu-latest
     env:
+      INSTALLATION: ${{ needs.preflight.outputs.installation }}
       FAILED_PREFLIGHT_KEY: ${{ needs.preflight.result == 'failure' && format('{0}-preflight', inputs.group-prefix) || '' }}
       CONFIG_REF: ${{ needs.prepare.outputs.sha }}
       WEBHOOK: ${{ vars.TEST_BOT_WEBHOOK }}
@@ -498,6 +507,7 @@ jobs:
               {install: [], pre: [], execution: .service}
             else .execution as $cases | .blocked=[$blocked[] as $i | $cases[$i].case_key]
               | .indexed_group=env.GROUP_PREFIX
+              | if env.INSTALLATION == "reuse" then .install=[] else . end
             end
           ' plan.json > expected.json
           python3 .github/utils/kubeblocks-test-result.py --plan expected.json --results results
@@ -520,8 +530,9 @@ jobs:
     needs: [prepare, provision, preflight, target, engines, report]
     if: >-
       always() && !cancelled() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
-      needs.preflight.result == 'success' && needs.target.result == 'success' &&
-      needs.target.outputs.test-result == '[PASSED]' && needs.prepare.outputs.service == 'true' &&
+      needs.preflight.result == 'success' && needs.prepare.outputs.service == 'true' &&
+      ((needs.preflight.outputs.installation == 'reuse' && needs.target.result == 'skipped') ||
+       (needs.target.result == 'success' && needs.target.outputs.test-result == '[PASSED]')) &&
       (needs.engines.result == 'success' || needs.engines.result == 'failure') &&
       (needs.report.result == 'success' || needs.report.result == 'failure')
     strategy:

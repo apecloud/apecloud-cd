@@ -80,9 +80,11 @@ def remove(kind, name, tags, *options):
         kube('delete', kind, name, *options, '--ignore-not-found', '--timeout=180s', '--request-timeout=190s')
 
 
-def release():
+def release(*, allow_missing=False):
     rows = json.loads(subprocess.check_output(['helm', 'list', '-A', '--deployed', '--filter',
                                               '^kubeblocks$', '-o', 'json']))
+    if allow_missing and rows == []:
+        return None
     require(len(rows) == 1, 'Expected one deployed KubeBlocks release. Start a full run')
     return rows[0]['app_version'].removeprefix('v')
 
@@ -283,10 +285,20 @@ def sweep(stale=False):
 def reset():
     require(E['ORIGIN_ATTEMPT'] == E['GITHUB_RUN_ATTEMPT'], 'Only a full run may reset a slot')
     acquire_slot()
+    version = E['KB_VERSION'].removeprefix('v')
+    if not E['KB_PRE_VERSION'] and release(allow_missing=True) == version:
+        stopped()
+        # Transfer ownership so engine checks accept this run and reject older reruns.
+        kube('delete', *OWNER, '--ignore-not-found')
+        create('ConfigMap', OWNER[1], {}, 'kube-system', data=dict(generation(), version=version))
+        print(f'Reusing deployed KubeBlocks {version}. Skipping cleanup and installation.')
+        emit('installation', 'reuse', 'GITHUB_OUTPUT')
+        return
     kube('delete', *OWNER, '--ignore-not-found')
     identity()
     subprocess.run(['bash', '.github/utils/kubeblocks_destroy.sh'], check=True)
     sweep(stale=True)
+    emit('installation', 'install', 'GITHUB_OUTPUT')
 
 
 if __name__ == '__main__':

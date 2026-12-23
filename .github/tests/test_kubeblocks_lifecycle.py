@@ -81,6 +81,46 @@ class Lifecycle(unittest.TestCase):
             sweep.assert_not_called()
             kube.assert_not_called()
 
+    def test_same_version_reuses_release_and_transfers_ownership(self):
+        with patch.dict(os.environ, KB_PRE_VERSION=''), \
+                patch.object(cluster, 'slot_holder', return_value=cluster.holder()), \
+                patch.object(subprocess, 'check_output', return_value='[{"app_version":"1.0.1"}]'), \
+                patch.object(cluster, 'stopped') as stopped, patch.object(cluster, 'kube') as kube, \
+                patch.object(cluster, 'create') as create, patch.object(cluster, 'sweep') as sweep, \
+                patch.object(subprocess, 'run') as destroy:
+            cluster.reset()
+            stopped.assert_called_once_with()
+            kube.assert_called_once_with('delete', *cluster.OWNER, '--ignore-not-found')
+            create.assert_called_once_with('ConfigMap', cluster.OWNER[1], {}, 'kube-system',
+                                           data=dict(cluster.generation(), version='1.0.1'))
+            with patch.object(cluster, 'get', return_value=create.call_args.kwargs):
+                cluster.check_stage()
+            destroy.assert_not_called()
+            sweep.assert_not_called()
+            self.assertEqual(Path('out').read_text(), 'installation=reuse\n')
+
+    def test_missing_different_and_upgrade_versions_reset(self):
+        for previous, rows in [('', []), ('', [{'app_version': '1.0.10'}]),
+                               ('v1.0.0', [{'app_version': 'v1.0.1'}])]:
+            with self.subTest(previous=previous, rows=rows), patch.dict(os.environ, KB_PRE_VERSION=previous), \
+                    patch.object(cluster, 'acquire_slot'), patch.object(cluster, 'identity'), \
+                    patch.object(cluster, 'kube'), patch.object(cluster, 'sweep') as sweep, \
+                    patch.object(subprocess, 'check_output', return_value=json.dumps(rows)), \
+                    patch.object(subprocess, 'run') as destroy:
+                cluster.reset()
+                destroy.assert_called_once_with(['bash', '.github/utils/kubeblocks_destroy.sh'], check=True)
+                sweep.assert_called_once_with(stale=True)
+        self.assertEqual(Path('out').read_text().splitlines(), ['installation=install'] * 3)
+
+    def test_failed_release_lookup_does_not_reset(self):
+        with patch.dict(os.environ, KB_PRE_VERSION=''), patch.object(cluster, 'acquire_slot'), \
+                patch.object(subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, 'helm')), \
+                patch.object(cluster, 'kube') as kube, patch.object(subprocess, 'run') as destroy:
+            with self.assertRaises(subprocess.CalledProcessError):
+                cluster.reset()
+            kube.assert_not_called()
+            destroy.assert_not_called()
+
     def test_slot_acquire_and_release(self):
         with patch.object(cluster, 'slot_holder', return_value=None), patch.object(cluster, 'create') as create:
             cluster.acquire_slot()
