@@ -52,7 +52,7 @@ list_releases() {
 # Keep kubectl warnings out of the object list. A missing CRD is expected
 # on a fresh cluster, but discovery, authorization and network failures are fatal.
 get_if_registered() {
-  local error
+  local error crds crd
   if error=$(kubectl get "$@" 2>&1 1>&3); then
     [ -z "$error" ] || printf '%s\n' "$error" >&2
     return 0
@@ -60,6 +60,12 @@ get_if_registered() {
   case "$error" in
     "error: the server doesn't have a resource type "*) return 0 ;;
     'Error from server (NotFound): the server could not find the requested resource'*) return 0 ;;
+    'Error from server (NotFound): Unable to list '*'.kubeblocks.io/'*'the server could not find the requested resource (get '*.kubeblocks.io')')
+      # Cached discovery can outlive a CRD. Confirm absence against the API.
+      crd=${error##*\(get }
+      crd=${crd%\)}
+      crds=$(kubectl get crd -o name) || return 1
+      [[ $crds == *"/$crd"* ]] || return 0 ;;
   esac
   printf 'failed to query %s: %s\n' "$1" "$error" >&2
   return 1
@@ -289,10 +295,7 @@ delete_addon_resources() {
 ensure_addons_cleared() {
   local output
 
-  output=$(list_releases '^kb-addon-' 2>&1) || {
-    printf '%s\n' "$output" >&2
-    return 1
-  }
+  output=$(list_releases '^kb-addon-') || return 1
   if [ -n "$output" ]; then
     echo "still installed: kb-addon-* Helm releases" >&2
     printf '%s\n' "$output" >&2
@@ -303,10 +306,7 @@ ensure_addons_cleared() {
   # helm.sh/resource-policy=keep and therefore survived helm uninstall.
   delete_addon_resources || return 1
 
-  output=$(list_releases '^kb-addon-' 2>&1) || {
-    printf '%s\n' "$output" >&2
-    return 1
-  }
+  output=$(list_releases '^kb-addon-') || return 1
   [ -z "$output" ] || {
     echo "still installed: kb-addon-* Helm releases" >&2
     printf '%s\n' "$output" >&2
@@ -319,10 +319,7 @@ uninstall_kubeblocks() {
   local output
   local namespace
 
-  output=$(list_releases '^kubeblocks$' 2>&1) || {
-    printf '%s\n' "$output" >&2
-    return 1
-  }
+  output=$(list_releases '^kubeblocks$') || return 1
   if [ -z "$output" ]; then
     log "skip kubeblocks, release not installed"
     return 0
@@ -345,10 +342,7 @@ uninstall_kubeblocks() {
     --timeout=10m0s \
     --wait=true || return 1
 
-  output=$(list_releases '^kubeblocks$' 2>&1) || {
-    printf '%s\n' "$output" >&2
-    return 1
-  }
+  output=$(list_releases '^kubeblocks$') || return 1
   if [ -n "$output" ]; then
     echo "still installed: kubeblocks Helm release" >&2
     printf '%s\n' "$output" >&2
@@ -357,18 +351,94 @@ uninstall_kubeblocks() {
   log "KubeBlocks Helm release gone"
 }
 
+# Once KubeBlocks CRDs are gone Helm cannot map the old chart for deletion.
+# Only recover charts whose remaining objects we can account for completely.
+remove_orphan_addon() {
+  local namespace=$1 release=$2 crds hooks maps name owner records record
+  [[ $release == kb-addon-?* && ${HELM_DRIVER:-secret} == secret ]] || return 1
+  crds=$(kubectl get crd -o name) || return 1
+  [[ $crds != *'.kubeblocks.io'* ]] || return 1
+  hooks=$(helm get hooks "$release" -n "$namespace") || return 1
+  [[ -z $hooks ]] || return 1
+  maps=$(helm get manifest "$release" -n "$namespace" |
+    yq -o=json -I=0 'select(. != null) | [.apiVersion,.kind,.metadata.name,.metadata.namespace]' |
+    jq -rs --arg ns "$namespace" '
+      def kb: .[0] | test("^[a-z0-9-]+\\.kubeblocks\\.io/v[0-9]+((alpha|beta)[0-9]+)?$");
+      def cm: .[0] == "v1" and .[1] == "ConfigMap" and (.[3] // $ns) == $ns
+              and (.[2] | test("^[a-z0-9][a-z0-9.-]*$"));
+      if any(.[]; kb) and all(.[]; kb or cm) then .[] | select(cm) | .[2]
+      else error("unsupported orphan addon manifest") end') || return 1
+
+  records=$(kubectl get secrets -n "$namespace" -l "owner=helm,name=$release" \
+    --field-selector=type=helm.sh/release.v1 -o name) || return 1
+  while IFS= read -r record; do
+    [[ ${record%.*} == "secret/sh.helm.release.v1.$release" && ${record##*.} =~ ^v[0-9]+$ ]] || return 1
+  done <<< "$records"
+
+  log "remove orphan addon $namespace/$release (KubeBlocks CRDs absent)"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    owner=$(kubectl get configmap "$name" -n "$namespace" --ignore-not-found \
+      -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}{" "}{.metadata.annotations.meta\.helm\.sh/release-namespace}') || return 1
+    [ -n "$owner" ] || continue
+    if [[ $owner != "$release $namespace" ]]; then
+      echo "unexpected ownership of ConfigMap $namespace/$name" >&2
+      return 1
+    fi
+    kubectl delete configmap "$name" -n "$namespace" --ignore-not-found --timeout="${WAIT_SECONDS}s" || return 1
+  done <<< "$maps"
+  # Keep the release available for a rerun until its objects are gone.
+  while IFS= read -r record; do
+    kubectl delete "$record" -n "$namespace" --ignore-not-found || return 1
+  done <<< "$records"
+}
+
+uninstall_addon_release() {
+  local namespace=$1 release=$2
+  local output remaining attempt
+  for attempt in 1 2; do
+    if [ "$attempt" = 1 ]; then
+      log "uninstall Helm release $namespace/$release"
+      set -- --ignore-not-found
+    else
+      log "retry uninstall Helm release $namespace/$release"
+      sleep 2
+      set -- --ignore-not-found --debug
+    fi
+    if output=$(helm uninstall -n "$namespace" "$release" "$@" 2>&1); then
+      [ -z "$output" ] || printf '%s\n' "$output"
+      return 0
+    fi
+    printf '%s\n' "$output" >&2
+    # A concurrent uninstall can remove the release during deletion or purge.
+    # Recheck only these errors. Authorization and other errors remain fatal.
+    case "$output" in
+      *"Error: failed to delete release: $release"*|*'resource mapping not found'*'.kubeblocks.io/'*|*'Failed to purge the release: release: not found'*) ;;
+      *) return 1 ;;
+    esac
+    remaining=$(list_releases "^${release}$") || return 1
+    remaining=$(awk -v name="$release" -v ns="$namespace" '$1 == name && $2 == ns' <<< "$remaining") || return 1
+    if [ -z "$remaining" ]; then
+      log "verified Helm release $namespace/$release already removed"
+      return 0
+    fi
+  done
+  if [[ $output != *'Failed to purge the release:'* ]] && remove_orphan_addon "$namespace" "$release"; then
+    return 0
+  fi
+  printf 'still installed: %s/%s\n%s\n' "$namespace" "$release" "$remaining" >&2
+  return 1
+}
+
 disable_addons() {
   local output
   local addon
   local namespace
   local release
   local addons
-  local addon_cr uninstall_error remaining
+  local addon_cr failed=0
 
-  output=$(list_releases '^kb-addon-' 2>&1) || {
-    printf '%s\n' "$output" >&2
-    return 1
-  }
+  output=$(list_releases '^kb-addon-') || return 1
   addons=$(printf '%s\n' "$output" | awk '$1 ~ /^kb-addon-/ {sub(/^kb-addon-/, "", $1); print $1}' | sort -u)
   if [ -z "$addons" ]; then
     log "skip kb-addon-* releases, none"
@@ -379,12 +449,21 @@ disable_addons() {
     [ -n "$addon" ] || continue
     release="kb-addon-${addon}"
 
-    addon_cr=$(get_if_registered addons.extensions.kubeblocks.io "$addon" --ignore-not-found -o name) || return 1
+    if ! addon_cr=$(get_if_registered addons.extensions.kubeblocks.io "$addon" --ignore-not-found -o name); then
+      failed=1
+      continue
+    fi
     if [ -n "$addon_cr" ]; then
       # Uninstall the Addon CR directly. Do not re-enable it to change chart
       # values because an old chart may no longer be available in the repo.
       log "uninstall addon CR $addon"
-      kbcli addon uninstall "$addon" --auto-approve || return 1
+      if ! kbcli addon uninstall "$addon" --auto-approve; then
+        # Another cleanup may have removed the CR after our initial read.
+        if ! addon_cr=$(get_if_registered addons.extensions.kubeblocks.io "$addon" --ignore-not-found -o name) || [ -n "$addon_cr" ]; then
+          failed=1
+          continue
+        fi
+      fi
       # The controller may already have removed the release listed above.
       output=$(list_releases '^kb-addon-') || return 1
     fi
@@ -393,20 +472,10 @@ disable_addons() {
     # actual namespace after the CR-based path has had a chance to run.
     while read -r namespace; do
       [ -n "$namespace" ] || continue
-      log "uninstall Helm release $namespace/$release"
-      if uninstall_error=$(helm uninstall -n "$namespace" "$release" --ignore-not-found 2>&1); then
-        [ -z "$uninstall_error" ] || printf '%s\n' "$uninstall_error"
-        continue
-      fi
-      printf '%s\n' "$uninstall_error" >&2
-      # --ignore-not-found does not cover a release disappearing during purge.
-      [[ $uninstall_error == *'uninstallation completed with 1 error(s): uninstall: Failed to purge the release: release: not found' ]] || return 1
-      remaining=$(list_releases "^${release}$") || return 1
-      remaining=$(awk -v name="$release" -v ns="$namespace" '$1 == name && $2 == ns' <<< "$remaining") || return 1
-      [ -z "$remaining" ] || return 1
-      log "verified Helm release $namespace/$release already removed"
+      uninstall_addon_release "$namespace" "$release" || failed=1
     done < <(printf '%s\n' "$output" | awk -v release="$release" '$1 == release {print $2}')
   done <<< "$addons"
+  return "$failed"
 }
 
 main() {

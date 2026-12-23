@@ -13,13 +13,15 @@ helm() {
   echo "helm $*" >&5
   if [[ $1 == version ]]; then
     case $scenario in
-      helm4|addon-purge-*) echo v4.3.3 ;;
+      helm4|addon-purge-*|addon-delete-*) echo v4.3.3 ;;
       *) echo v3.18.6 ;;
     esac
     return 0
   fi
   if [[ $1 == list ]]; then
     if [[ $scenario == addon-purge-query-error && -s $released ]]; then fail_request; return 1; fi
+    # main sets helm_version in the calling scope.
+    # shellcheck disable=SC2154
     if [[ $helm_version == v4.* && " $* " == *' --all '* ]]; then
       echo 'Error: unknown flag: --all' >&2
       return 1
@@ -27,6 +29,31 @@ helm() {
       echo 'Helm 3 must include all release states' >&2
       return 1
     fi
+  fi
+  if [[ $scenario == addon-delete-* && $* == *kb-addon-* ]]; then
+    local state=installed
+    if [[ -s $released ]]; then state=$(<"$released"); fi
+    if [[ $1 == list ]]; then
+      if [[ $scenario == addon-delete-query-error && $state == attempted ]]; then fail_request; return 1; fi
+      if [[ $state != gone ]]; then echo 'kb-addon-mogdb kb-system'; fi
+      if [[ $scenario == addon-delete-multiple && $* != *'mogdb$'* ]]; then echo 'kb-addon-yashandb kb-system'; fi
+      return 0
+    fi
+    if [[ $1 == uninstall && $* == *kb-addon-yashandb* ]]; then return 0; fi
+    if [[ $1 == get && $2 == hooks ]]; then return 0; fi
+    if [[ $1 == get && $2 == manifest ]]; then
+      printf '%s\n' 'apiVersion: apps.kubeblocks.io/v1' 'kind: ComponentDefinition' 'metadata: {name: mogdb}' '---' 'apiVersion: v1' 'kind: ConfigMap' 'metadata: {name: mogdb-scripts-tpl}'
+      if [[ $scenario == addon-delete-unsupported ]]; then printf '%s\n' '---' 'apiVersion: v1' 'kind: Secret'; fi
+      return 0
+    fi
+    if [[ $scenario == addon-delete-retry && $state == attempted ]]; then
+      printf gone > "$released"
+      return 0
+    fi
+    printf attempted > "$released"
+    if [[ $scenario == addon-delete-gone ]]; then printf gone > "$released"; fi
+    echo 'Error: failed to delete release: kb-addon-mogdb' >&2
+    return 1
   fi
   if [[ $1 == list && $* == *kb-addon-* && $scenario == addon-* && ! -s $released ]]; then
     echo 'kb-addon-demo default'
@@ -62,7 +89,23 @@ kubectl() {
         pod-left) echo 'default old-test Pending <none>' ;;
         pod-timeout) echo 'other old-test Running 2026-12-22T00:00:00Z' ;;
       esac ;;
+    'get crd -o name')
+      case $scenario in
+        addon-delete-orphan|addon-delete-unsupported|addon-delete-foreign|stale) : ;;
+        *) echo 'customresourcedefinition.apiextensions.k8s.io/backups.dataprotection.kubeblocks.io' ;;
+      esac ;;
+    'get configmap mogdb-scripts-tpl -n kb-system '*)
+      if [[ $scenario == addon-delete-foreign ]]; then echo 'other kb-system'; else echo 'kb-addon-mogdb kb-system'; fi ;;
+    'delete configmap mogdb-scripts-tpl -n kb-system '*) printf cleaned > "$released" ;;
+    'get secrets -n kb-system -l owner=helm,name=kb-addon-mogdb --field-selector=type=helm.sh/release.v1 -o name') echo secret/sh.helm.release.v1.kb-addon-mogdb.v1 ;;
+    'delete secret/sh.helm.release.v1.kb-addon-mogdb.v1 -n kb-system '*)
+      [[ $(<"$released") == cleaned ]] || return 1
+      printf gone > "$released" ;;
     'get backup '* )
+      if [[ $scenario == stale* ]]; then
+        echo 'Error from server (NotFound): Unable to list "dataprotection.kubeblocks.io/v1alpha1, Resource=backups": the server could not find the requested resource (get backups.dataprotection.kubeblocks.io)' >&2
+        return 1
+      fi
       if [[ $scenario == fresh ]]; then
         echo "error: the server doesn't have a resource type \"backup\"" >&2
         return 1
@@ -78,6 +121,7 @@ kubectl() {
         return 1
       fi ;;
     'get cluster '*) : ;;
+    'get addons.extensions.kubeblocks.io mogdb --ignore-not-found -o name'|'get addons.extensions.kubeblocks.io yashandb --ignore-not-found -o name') : ;;
     'get addons.extensions.kubeblocks.io demo --ignore-not-found -o name')
       case $scenario in
         addon-error) fail_request ;;
@@ -107,6 +151,10 @@ check() (
     printf 'FAIL %s (exit %s)\n%s\n' "$scenario" "$status" "$output" >&2
     exit 1
   fi
+  if [[ $scenario == addon-delete-orphan ]]; then
+    output=$(main 5>&1 2>&1)
+    [[ $output == *'==> done'* && $output != *'helm uninstall'* && $output != *'delete secret/'* ]]
+  fi
   echo "PASS $scenario"
 )
 check kbcli-denied 1 'kbcli cannot execute' 'delete pods'
@@ -130,3 +178,13 @@ check addon-purge-present 1 'Failed to purge the release' '==> done'
 check addon-cr-gone 0 'kbcli addon uninstall demo' 'helm uninstall'
 check addon-forbidden 1 'Error: forbidden' '==> done'
 check addon-purge-query-error 1 'mock API failure' '==> done'
+check stale 0 '==> done' 'failed to query backup'
+check stale-registered 1 'failed to query backup' 'wipe clusters'
+check addon-delete-orphan 0 '==> done' 'mock API failure'
+check addon-delete-unsupported 1 'unsupported' 'delete secret/'
+check addon-delete-foreign 1 'ownership' 'delete configmap'
+check addon-delete-gone 0 '==> done' 'retry uninstall'
+check addon-delete-retry 0 'retry uninstall' 'mock API failure'
+check addon-delete-present 1 'still installed: kb-system/kb-addon-mogdb' 'uninstall KubeBlocks'
+check addon-delete-query-error 1 'mock API failure' 'retry uninstall'
+check addon-delete-multiple 1 'helm uninstall -n kb-system kb-addon-yashandb' 'uninstall KubeBlocks'
