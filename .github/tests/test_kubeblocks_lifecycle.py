@@ -250,12 +250,28 @@ class Lifecycle(unittest.TestCase):
             plan.eligible(data)
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
         self.assertEqual(json.loads(output['blocked']), [0, 2])
-        self.assertEqual(json.loads(output['execution']), [dict(index=1, name='b'), dict(index=3, name='d')])
+        self.assertEqual(json.loads(output['execution']), [1, 3])
         ready = json.loads(Path('eligible.json').read_text())
         self.assertEqual(ready['1']['pre_record']['resources'], ['pg'])
         self.assertEqual(ready['3']['pre_record'], {})
         self.assertNotIn('0', ready)
         self.assertEqual(output['suffix'], 'abc')
+
+    def test_reuse_matrix_only_exports_indices(self):
+        os.environ.update(GITHUB_ENV='env', KB_PRE_VERSION='', GROUP_PREFIX='single')
+        names = ['mogdb', 'yashandb']
+        items = [dict(case_key=f'single-current-{name}-default', name=name, id=str(i),
+                      stage='current', version='v1.0.3-beta.23', previous_version='',
+                      resource_key=name, requires_pre=False, test_args='') for i, name in enumerate(names)]
+        plan.eligible(dict(execution=items, pre=[]))
+        output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
+        self.assertEqual(output['execution'], '[0,1]')
+        for index in json.loads(output['execution']):
+            with patch.dict(os.environ, CASE_KEY=f'single-execution-{index}'):
+                plan.load_case()
+            env = dict(line.split('=', 1) for line in Path('env').read_text().splitlines())
+            self.assertEqual(env['TEST_NAME'], names[index])
+            self.assertEqual(env['CASE_KEY'], items[index]['case_key'])
 
     def test_load_eligible_case(self):
         os.environ.update(GITHUB_ENV='env', KB_PRE_VERSION='')
@@ -265,7 +281,7 @@ class Lifecycle(unittest.TestCase):
         plan.eligible(dict(execution=[item], pre=[]))
         self.assertNotIn('--filter', Path('out').read_text())
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
-        self.assertEqual(json.loads(output['execution']), [dict(index=0, name='postgresql')])
+        self.assertEqual(json.loads(output['execution']), [0])
         os.environ.update(CASE_KEY='g4-execution-0', TEST_NAME='postgresql', GITHUB_RUN_ATTEMPT='3')
         for mismatch in [dict(CASE_KEY='g4-execution-1'), dict(GROUP_PREFIX='g2')]:
             with patch.dict(os.environ, mismatch), self.assertRaisesRegex(RuntimeError, 'eligible case'):

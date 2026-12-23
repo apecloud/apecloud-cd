@@ -422,7 +422,7 @@ jobs:
     secrets: inherit
 
   engines:
-    name: ${{ matrix.engine.name }}
+    name: Engine ${{ matrix.engine }}
     needs: [prepare, provision, preflight, eligible, target]
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
@@ -451,8 +451,8 @@ jobs:
       k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
       artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
       test: ${{ toJSON(matrix.test) }}
-      case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.engine.index) }}
-      test-type-name: ${{ matrix.test.name || matrix.engine.name }}
+      case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.engine) }}
+      test-type-name: ${{ matrix.test.name || format('engine-{0}', matrix.engine) }}
       random-suffix: ${{ needs.target.outputs.random-suffix }}
     secrets: inherit
 

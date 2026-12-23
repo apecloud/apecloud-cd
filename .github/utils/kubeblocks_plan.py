@@ -70,7 +70,8 @@ def eligible(plan):
             ready[index] = dict(item, pre_record=available.get(key, {}))
     require(len({item['case_key'] for item in ready.values()}) == len(ready), 'Duplicate eligible case key')
     Path('eligible.json').write_text(json.dumps(ready))
-    output('execution', [dict(index=i, name=item['name']) for i, item in ready.items()])
+    # Keep names in the artifact. Actions can suppress an entire job output on a secret match.
+    output('execution', list(ready))
     output('blocked', blocked)
     if blocked:
         print('::warning::Blocked by missing pre-test data: ' +
