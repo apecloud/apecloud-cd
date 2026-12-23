@@ -244,13 +244,17 @@ def build(config, env):
     extra = parse_args(env.get('ARGS', ''))
     plan = {name: [] for name in ('pre', 'current', 'service', 'install', 'execution')}
     details, keys = [], set()
+    skipped_cases = []
 
-    def add(section, phase, engine, name, variant, resource, args, reason='', requires=False, conditions=None):
+    def add(section, phase, engine, name, variant, resource, args, reason='', requires=False, conditions=None,
+            source=None):
         case = f'{group}-{phase}-{resource}'
         check(case not in keys, f'Duplicate case_key {case}')
         keys.add(case)
         details.append((name, str(engine['id']), variant, phase, args, case, reason or 'selected'))
         if reason:
+            if source in selected:
+                skipped_cases.append((name, str(engine['id']), phase, reason))
             return
         argv = shlex.split(args)
         for option, value in extra.items():
@@ -273,9 +277,10 @@ def build(config, env):
         rule = v.get('current', {})
         if 'pre' in v['stages']:
             reason = common or ('no previous version' if not previous else excluded(v.get('pre', rule), target, provider))
-            add('pre', 'pre', engine, v.get('pre-name', name + '-pre'), variant, resource, v['args'], reason, conditions=v.get('pre', rule))
+            add('pre', 'pre', engine, v.get('pre-name', name + '-pre'), variant, resource, v['args'],
+                reason, conditions=v.get('pre', rule), source=key)
         add('current', 'current', engine, name, variant, resource, v['args'],
-            common or excluded(rule, target, provider), bool(previous and 'pre' in v['stages']), rule)
+            common or excluded(rule, target, provider), bool(previous and 'pre' in v['stages']), rule, source=key)
     if mode == 'existing' and not plan['current']:
         service_reason = service_reason or 'no ordinary tests'
     for name, (key, service) in services.items():
@@ -283,7 +288,7 @@ def build(config, env):
         resource = source['name'] + '-' + service['variant']
         add('service', 'service', engine, name, service['variant'], resource, service['args'],
             service_reason or ('not selected' if key not in selected else
-                               'original group skipped' if key in skipped else ''))
+                               'original group skipped' if key in skipped else ''), source=key)
     plan['execution'] = plan['service'] if stage == 'service' else plan['current']
     if plan['execution'] or plan['pre']:
         install = dict(id=0, category='community', storage='none')
@@ -296,20 +301,47 @@ def build(config, env):
             'default', 'kubeblocks', args)
     check(max(map(len, plan.values())) <= 256, 'Matrix exceeds GitHub Actions limit')
     ids = sorted({i for i, _ in selected})
-    return plan, summary(plan, details, ids, env.get('CONFIG_REF', 'local'), mode, slot, group, version, previous)
+    dry_run = stage == 'preview' or env.get('DRY_RUN', '').lower() == 'true'
+    return plan, summary(plan, details, skipped_cases, ids, env.get('CONFIG_REF', 'local'),
+                         mode, slot, group, version, previous, dry_run)
 
 
-def summary(plan, details, ids, ref, mode, slot, group, version, previous):
-    lines = ['## KubeBlocks test plan', '', f'Config `{html.escape(ref)}` · `{mode}` · `{group}` · '
-             f'`{slot if mode == "existing" else "terraform"}` · `{previous or "-"}` → `{version}`',
-             '', 'Selected IDs: ' + ', '.join(map(str, ids)), '',
-             ' · '.join(f'{key}: {len(value)}' for key, value in plan.items()), '',
-             'Pending runtime checks: pre-test results and cluster capacity.', '']
+def summary(plan, details, skipped_cases, ids, ref, mode, slot, group, version, previous, dry_run):
+    context = [mode, group]
+    if mode == 'existing':
+        context.append(slot)
+    if dry_run:
+        context.append('Dry Run')
+    lines = ['## KubeBlocks Test Plan', '', ' · '.join(f'`{value}`' for value in context), '']
+
+    def table(headers, rows):
+        lines.extend(['|' + '|'.join(headers) + '|', '|---' * len(headers) + '|'])
+        for row in rows:
+            lines.append('|' + '|'.join(html.escape(cell).replace('|', '&#124;') for cell in row) + '|')
+        lines.append('')
+
+    table(('KB Version', 'Previous Version', 'Selected IDs'),
+          [(version, previous or '-', ', '.join(map(str, ids)))])
+    lines.extend([' · '.join(f'{key}: {len(value)}' for key, value in plan.items()), ''])
     if not plan['install']:
         lines.extend(['Empty plan: no applicable tests in this stage. See reasons below.', ''])
-    lines.extend(['|Name|ID|Variant|Stage|Fixed args|case_key|Reason|', '|---|---|---|---|---|---|---|'])
-    for row in details:
-        lines.append('|' + '|'.join(html.escape(cell).replace('|', '&#124;') for cell in row) + '|')
+
+    # Execution aliases current or service. List each case once, in stage order.
+    installs = plan['install']
+    cases = installs[:-1] + plan['pre'] + installs[-1:] + plan['current'] + plan['service']
+    if cases:
+        lines.extend([f'### ✅ Selected Cases ({len(cases)})', ''])
+        table(('Name', 'ID', 'Stage', 'Fixed args'),
+              ((case['name'], case['id'], case['stage'], case['args']) for case in cases))
+    if skipped_cases:
+        lines.extend([f'### ⏭️ Skipped Cases for Selected Engines ({len(skipped_cases)})', ''])
+        table(('Name', 'ID', 'Stage', 'Reason'), skipped_cases)
+
+    lines.extend(['Pending runtime checks: pre-test results and cluster capacity.', '',
+                  '<details>', f'<summary>Full case matrix ({len(details)})</summary>', '',
+                  f'Config `{html.escape(ref)}`', ''])
+    table(('Name', 'ID', 'Variant', 'Stage', 'Fixed args', 'case_key', 'Reason'), details)
+    lines.append('</details>')
     return '\n'.join(lines) + '\n'
 
 

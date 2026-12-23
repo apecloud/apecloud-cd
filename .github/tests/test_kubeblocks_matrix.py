@@ -268,6 +268,37 @@ class MatrixTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.generate('redis', **settings)
 
+    def test_summary_focuses_on_selected_engines(self):
+        env = dict(KB_VERSION='v1.0.3-beta.23', TEST_TYPE='mogdb|yashandb', DRY_RUN='true',
+                   EXISTING_CLUSTER_ID='cluster-2', KUBEBLOCKS_E2E_TEST_VERSION='v1.1.')
+        plan, report = matrix.build(self.config, env)
+        visible, folded = report.split('<details>')
+        self.assertIn('`cluster-2` · `Dry Run`', visible)
+        self.assertIn('|v1.0.3-beta.23|-|43, 47|', visible)
+        self.assertIn('Selected Cases (3)', visible)
+        self.assertIn('Skipped Cases for Selected Engines (2)', visible)
+        self.assertIn('|install-kubeblocks|0|install|--config-s3 true --upgrade true|', visible)
+        for case in plan['execution']:
+            name, number = case['name'], case['id']
+            self.assertEqual(visible.count(f'|{name}|{number}|current|'), 1)
+            self.assertIn(f'|{name}-pre|{number}|pre|no previous version|', visible)
+            self.assertIn(case['case_key'], folded)
+        self.assertNotIn('postgresql', visible)
+        self.assertIn('single-service-postgresql-18|upgrade, alpha or version prefix exclusion', folded)
+        self.assertTrue(folded.endswith('\n\n</details>\n'))
+
+    def test_summary_respects_variant_and_upgrade_order(self):
+        _, report = matrix.build(self.config, dict(KB_VERSION='v1.0.2', KB_PRE_VERSION='v1.0.1',
+                                                   TEST_TYPE='postgresql-etcd'))
+        visible, folded = report.split('<details>')
+        self.assertNotIn('Dry Run', visible)
+        self.assertNotIn('Skipped Cases', visible)
+        self.assertNotIn('postgresql-18', visible)
+        self.assertIn('postgresql-18', folded)
+        stages = ['install-previous', 'pre', 'upgrade', 'current']
+        positions = [visible.index(f'|{stage}|') for stage in stages]
+        self.assertEqual(positions, sorted(positions))
+
     def test_dry_run_and_empty_summary(self):
         for mode, stage, selection, dry in [('terraform', 'service', 'kafka', 'true'),
                                              ('terraform', 'service', 'etcd', 'false'),

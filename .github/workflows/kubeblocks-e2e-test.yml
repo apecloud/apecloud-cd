@@ -8,7 +8,7 @@ on:
         default: existing
       existing-cluster-id:
         type: string
-        default: cluster-1
+        default: cluster-2
       group-prefix:
         type: string
         default: single
@@ -16,17 +16,17 @@ on:
         type: boolean
         default: false
       CLOUD_PROVIDER:
-        description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks)'
+        description: 'cloud k8s cluster provider (e.g. vke/eks)'
         type: string
         required: false
-        default: 'aks'
+        default: 'vke'
       KB_VERSION:
         description: 'kubeblocks release version'
         type: string
         required: false
         default: 'latest'
       TEST_TYPE:
-        description: 'test type (e.g. postgresql|redis|mongodb)'
+        description: 'test type (e.g. mysql|postgresql)'
         type: string
         required: false
         default: ''
@@ -39,7 +39,7 @@ on:
         description: 'k8s region name'
         type: string
         required: false
-        default: 'eastus'
+        default: 'cn-guangzhou'
       INSTANCE_TYPE:
         description: 'node instance types (e.g. amd64/arm64)'
         type: string
