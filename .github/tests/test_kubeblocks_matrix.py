@@ -256,8 +256,15 @@ class MatrixTest(unittest.TestCase):
         self.assertIn('service-report', jobs['finish']['needs'])
         self.assertIn('needs.prepare.outputs.service_matrix', jobs['service']['strategy']['matrix']['test'])
         self.assertIn('needs.eligible.outputs.execution', jobs['engines']['strategy']['matrix']['engine'])
-        self.assertEqual(jobs['engines']['name'], 'Engine ${{ matrix.engine }}')
-        self.assertEqual(jobs['engines']['with']['test-type-name'], "${{ matrix.test.name || format('engine-{0}', matrix.engine) }}")
+        title = jobs['engines']['name']
+        self.assertEqual(title, jobs['engines']['with']['test-type-name'])
+        self.assertIn("matrix.test.name ||", title)
+        self.assertIn("fromJSON(needs.prepare.outputs.engine_names || '[]')[matrix.engine]", title)
+        self.assertIn("[fromJSON(needs.prepare.outputs.engine_ids || '[]')[matrix.engine]]", title)
+        fallback = json.loads(re.search(r"fromJSON\('(.+?)'\)\[fromJSON", title)[1])
+        for engine in self.config['engines']:
+            if engine['enabled']:
+                self.assertEqual(fallback[int(engine['id'])], engine['variants'][0]['name'])
         self.assertEqual(jobs['engines']['strategy']['matrix']['test'],
                          [{'attempt': '${{ needs.eligible.outputs.attempt }}'}])
         self.assertIn('matrix.engine)', jobs['engines']['with']['case-key'])

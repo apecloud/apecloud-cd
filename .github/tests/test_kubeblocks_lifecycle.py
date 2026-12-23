@@ -257,6 +257,16 @@ class Lifecycle(unittest.TestCase):
         self.assertNotIn('0', ready)
         self.assertEqual(output['suffix'], 'abc')
 
+    def test_engine_display_names_follow_original_plan_indices(self):
+        items = [dict(name=name, id=engine_id) for name, engine_id in
+                 [('yashandb', '47'), ('postgresql-etcd', '2'), ('mogdb', '43')]]
+        plan.prepare(dict(execution=items, pre=[], install=[], service=[]))
+        output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
+        names = json.loads(output['engine_names'])
+        ids = json.loads(output['engine_ids'])
+        self.assertEqual(names[1], 'postgresql-etcd')
+        self.assertEqual([(names[i], ids[i]) for i in [0, 2]], [('yashandb', 47), ('mogdb', 43)])
+
     def test_reuse_matrix_only_exports_indices(self):
         os.environ.update(GITHUB_ENV='env', KB_PRE_VERSION='', GROUP_PREFIX='single')
         names = ['mogdb', 'yashandb']

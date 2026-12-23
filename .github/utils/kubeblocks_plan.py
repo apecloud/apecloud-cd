@@ -20,6 +20,9 @@ def prepare(plan):
     output('service', bool(plan['service']))
     if E['CLUSTER_MODE'] == 'existing':
         output('service_matrix', plan['service'])
+    # Preserve plan positions even when eligible later blocks some cases.
+    output('engine_names', [item['name'] for item in plan['execution']])
+    output('engine_ids', [int(item['id']) for item in plan['execution']])
     output('pre', plan['pre'])
     if plan['install']:
         output('first', plan['install'][0])

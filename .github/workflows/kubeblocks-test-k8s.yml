@@ -155,6 +155,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
+      engine_names: ${{ steps.plan.outputs.engine_names }}
+      engine_ids: ${{ steps.plan.outputs.engine_ids }}
       first: ${{ steps.plan.outputs.first }}
       target: ${{ steps.plan.outputs.target }}
       pre: ${{ steps.plan.outputs.pre }}
@@ -422,7 +424,24 @@ jobs:
     secrets: inherit
 
   engines:
-    name: Engine ${{ matrix.engine }}
+    # Job names resolve before artifact download. If Actions drops engine_names,
+    # use the public catalog indexed by engine ID (checked by test_service_workflow_order).
+    name: &engine-name >-
+      ${{ matrix.test.name ||
+      fromJSON(needs.prepare.outputs.engine_names || '[]')[matrix.engine] ||
+      fromJSON('[null,"apecloud-mysql","postgresql",null,null,"redis","mongodb","kafka",
+      "pulsar","weaviate","qdrant","greptimedb","nebula","risingwave","starrocks","etcd",
+      "oceanbase",null,"orioledb",null,"vanilla-pg","asmysql",null,"polardbx",
+      "opensearch","elasticsearch",null,"tdengine","milvus","clickhouse",null,null,
+      "zookeeper","mariadb","tidb",null,"oracle",null,"influxdb",null,
+      null,"doris",null,"mogdb","oceanbase-ent","starrocks-ent",null,"yashandb",
+      "redis-cluster","camellia-redis-proxy",null,"minio","orchestrator","rabbitmq","loki","victoria-metrics",
+      "gaussdb","damengdb","kingbase","vastbase","mssql","rocketmq",null,null,
+      null,null,"greatdb","mongodb-shard","hadoop","hive","oceanbase-proxy","nacos",
+      "vault","foundationdb","selectdb","victoria-logs","he3sql","rustfs","seaweedfs","valkey",
+      "polardb-pg","pgpool","oceanbase-pingan","dolphindb","oceanbase-ocp","pgbouncer","proxysql","inforsuite-redis",
+      "inforsuite-redis-cluster"]')[fromJSON(needs.prepare.outputs.engine_ids || '[]')[matrix.engine]] ||
+      format('engine-{0}', matrix.engine) }}
     needs: [prepare, provision, preflight, eligible, target]
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
@@ -452,7 +471,7 @@ jobs:
       artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
       test: ${{ toJSON(matrix.test) }}
       case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.engine) }}
-      test-type-name: ${{ matrix.test.name || format('engine-{0}', matrix.engine) }}
+      test-type-name: *engine-name
       random-suffix: ${{ needs.target.outputs.random-suffix }}
     secrets: inherit
 
