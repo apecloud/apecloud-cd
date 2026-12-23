@@ -1,4 +1,4 @@
-name: Run KubeBlocks case
+name: KubeBlocks E2e Test
 
 on:
   workflow_call:

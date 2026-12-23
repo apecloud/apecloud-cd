@@ -1,4 +1,4 @@
-name: KubeBlocks pre-test
+name: KubeBlocks E2E Pre Test
 
 on:
   workflow_call:

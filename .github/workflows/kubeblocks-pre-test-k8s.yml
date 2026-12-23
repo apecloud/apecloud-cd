@@ -1,4 +1,4 @@
-name: Install previous release and prepare data
+name: KubeBlocks E2E Pre Test On K8s
 
 on:
   workflow_call:

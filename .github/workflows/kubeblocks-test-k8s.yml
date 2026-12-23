@@ -1,4 +1,4 @@
-name: KubeBlocks E2E Test on K8S
+name: KubeBlocks E2E Test On K8s
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         default: existing
       existing-cluster-id:
         type: string
-        default: cluster-1
+        default: cluster-2
       group-prefix:
         type: string
         default: single
@@ -16,9 +16,9 @@ on:
         type: boolean
         default: false
       CLOUD_PROVIDER:
-        description: 'cloud k8s cluster provider (e.g. vke/eks/gke/aks)'
+        description: 'cloud k8s cluster provider (e.g. vke/eks)'
         required: false
-        default: 'aks'
+        default: 'vke'
       KB_VERSION:
         description: 'kubeblocks release version'
         required: false
@@ -29,7 +29,7 @@ on:
         required: false
         default: ''
       TEST_TYPE:
-        description: 'test type (e.g. mysql|redis)'
+        description: 'test type (e.g. mysql|postgresql)'
         type: string
         required: false
         default: ''
@@ -40,7 +40,7 @@ on:
       REGION:
         description: 'k8s region name'
         required: false
-        default: 'eastus'
+        default: 'cn-guangzhou'
       INSTANCE_TYPE:
         description: 'node instance types (e.g. amd64/arm64)'
         required: false
