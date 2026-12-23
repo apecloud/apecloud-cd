@@ -47,7 +47,6 @@ class PreflightTest(unittest.TestCase):
         self.sc = {'metadata': {'name': 'fast', 'annotations': {'storageclass.kubernetes.io/is-default-class': 'true'}},
                    'provisioner': 'test.csi'}
         self.lists = {'nodes': [node()], 'pods': [], 'storageclasses.storage.k8s.io': [self.sc]}
-        self.role_rules = {}
         self.api = ['pods', 'namespaces']
         self.calls = []
         self.fail = None
@@ -60,12 +59,7 @@ class PreflightTest(unittest.TestCase):
         if self.fail and self.calls[-1].startswith(self.fail):
             return subprocess.CompletedProcess(cmd, 1, b'no', b'secret-value')
         if args[0] == 'get':
-            if args[1].startswith('clusterroles.'):
-                role = args[1].split('/')[1]
-                rules = self.role_rules.get(role, [{'resources': ['pods'], 'verbs': ['get'], 'apiGroups': ['']}])
-                data = {'metadata': {'name': role}, 'rules': rules}
-            else:
-                data = {'items': self.lists[args[1]]}
+            data = {'items': self.lists[args[1]]}
             text = json.dumps(data)
         elif args[0] == 'api-resources':
             text = '\n'.join(self.api)
@@ -94,10 +88,9 @@ class PreflightTest(unittest.TestCase):
     def test_fresh_cluster_without_parallel_limit(self):
         self.check(True)
         calls = '\n'.join(self.calls)
-        for role in ('cluster-admin', 'kb-e2e-engine', 'kb-e2e-reader'):
-            self.assertIn('auth can-i bind clusterroles.rbac.authorization.k8s.io/' + role, self.calls)
-        self.assertNotIn('kb-e2e-installer', calls)
-        self.assertNotIn('get clusterroles.rbac.authorization.k8s.io/cluster-admin', calls)
+        self.assertEqual(self.calls.count('auth can-i bind clusterroles.rbac.authorization.k8s.io/cluster-admin'), 1)
+        self.assertNotIn('get clusterroles.', calls)
+        self.assertNotIn(' rolebindings.', calls)
         self.assertIn('auth can-i create serviceaccounts --subresource=token -A', calls)
         self.assertIn('configmaps/kb-e2e-owner -n kube-system', calls)
         self.assertNotIn('kubeblocks.io', calls)
@@ -105,30 +98,20 @@ class PreflightTest(unittest.TestCase):
     def test_discovery_and_permission_failures(self):
         self.api.append('clusters.apps.kubeblocks.io')
         for prefix in ('get nodes', 'get pods', 'get storageclasses', 'api-resources',
-                       'get clusterroles.rbac.authorization.k8s.io/kb-e2e-engine',
                        'auth can-i bind clusterroles.rbac.authorization.k8s.io/cluster-admin',
                        'auth can-i delete clusters.apps.kubeblocks.io',
-                       'auth can-i create rolebindings', 'auth can-i create serviceaccounts --subresource',
+                       'auth can-i create clusterrolebindings', 'auth can-i create serviceaccounts --subresource',
                        'auth can-i patch configmaps/kb-e2e-owner'):
             with self.subTest(prefix=prefix):
                 self.fail = prefix
                 self.check(reason='查询失败或权限不足')
 
-    def test_role_templates(self):
-        for key, value in [('apiGroups', '*'), ('resources', 'pods/*'), ('verbs', '*'), ('nonResourceURLs', '/api/*')]:
-            with self.subTest(key=key):
-                rule = {'verbs': ['get'], 'resources': ['pods'], key: [value]}
-                self.role_rules['kb-e2e-engine'] = [rule]
-                self.check(reason='含通配授权')
-        self.role_rules = {'kb-e2e-reader': [{'verbs': ['patch'], 'resources': ['nodes']}]}
-        self.check(reason='包含写权限')
-        self.role_rules = {'kb-e2e-engine': []}
-        self.check(reason='无规则')
-
     def test_engine_only(self):
         self.plan['install'] = []
         self.check(True)
-        self.assertNotIn('cluster-admin', '\n'.join(self.calls))
+        self.fail = 'auth can-i bind clusterroles.rbac.authorization.k8s.io/cluster-admin'
+        self.assertIn(self.fail, self.calls)
+        self.check(reason='查询失败或权限不足')
 
     def test_install_only(self):
         self.plan['execution'] = []

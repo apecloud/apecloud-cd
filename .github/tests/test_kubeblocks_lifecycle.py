@@ -132,7 +132,8 @@ class Lifecycle(unittest.TestCase):
     def test_task_role_bindings(self):
         env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy', RESOURCE_KEY='pg',
                    REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
-        for task, stage in [('0', 'install'), ('2', 'pre')]:
+        for task, stage in [('0', 'install'), ('0', 'install-previous'), ('0', 'upgrade'),
+                            ('2', 'pre'), ('43', 'current'), ('47', 'service')]:
             with self.subTest(task=task), patch.dict(os.environ, env, TEST_TYPE=task, STAGE=stage), \
                     patch.object(cluster, 'check_stage'), patch.object(cluster, 'create') as create, \
                     patch.object(cluster, 'kube', side_effect=RuntimeError('stop before token creation')):
@@ -140,12 +141,18 @@ class Lifecycle(unittest.TestCase):
                     cluster.provision()
                 ns = create.call_args_list[0].args[1]
                 bindings = [c for c in create.call_args_list if c.args[0].endswith('Binding')]
-                expected = [('ClusterRoleBinding', None, 'cluster-admin')] if task == '0' else [
-                    ('ClusterRoleBinding', None, 'kb-e2e-reader'),
-                    ('RoleBinding', 'kb-data-42-2-pg', 'kb-e2e-engine')]
-                self.assertEqual([(c.args[0], c.args[3], c.kwargs['roleRef']['name']) for c in bindings], expected)
-                for binding in bindings:
-                    self.assertEqual(binding.kwargs['subjects'], [dict(kind='ServiceAccount', name='kb-test', namespace=ns)])
+                self.assertEqual(len(bindings), 1)
+                binding = bindings[0]
+                self.assertEqual(binding.args[:2], ('ClusterRoleBinding', ns))
+                self.assertEqual(binding.kwargs['roleRef']['name'], 'cluster-admin')
+                self.assertEqual(binding.kwargs['subjects'], [dict(kind='ServiceAccount', name='kb-test', namespace=ns)])
+
+    def test_cleanup_revokes_admin_before_removing_task_namespace(self):
+        with patch.dict(os.environ, TEST_NAMESPACE='task', DATA_NAMESPACE='data', TEST_TYPE='43'), \
+                patch.object(cluster, 'remove') as remove:
+            cluster.cleanup()
+            self.assertEqual([c.args[:2] for c in remove.call_args_list],
+                             [('clusterrolebinding', 'task'), ('namespace', 'task')])
 
     def test_registry_secret_is_scoped_to_task(self):
         env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy:pass',
@@ -203,7 +210,7 @@ class Lifecycle(unittest.TestCase):
             plan.eligible(data)
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
         self.assertEqual(json.loads(output['blocked']), [0, 2])
-        self.assertEqual(json.loads(output['execution']), [1, 3])
+        self.assertEqual(json.loads(output['execution']), [dict(index=1, name='b'), dict(index=3, name='d')])
         ready = json.loads(Path('eligible.json').read_text())
         self.assertEqual(ready['1']['pre_record']['resources'], ['pg'])
         self.assertEqual(ready['3']['pre_record'], {})
@@ -217,8 +224,9 @@ class Lifecycle(unittest.TestCase):
                     previous_version='', resource_key='pg', requires_pre=False, test_args="--filter='a b'")
         plan.eligible(dict(execution=[item], pre=[]))
         self.assertNotIn('--filter', Path('out').read_text())
-        self.assertIn('execution=[0]', Path('out').read_text())
-        os.environ.update(CASE_KEY='g4-execution-0', TEST_NAME='index 0', GITHUB_RUN_ATTEMPT='3')
+        output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
+        self.assertEqual(json.loads(output['execution']), [dict(index=0, name='postgresql')])
+        os.environ.update(CASE_KEY='g4-execution-0', TEST_NAME='postgresql', GITHUB_RUN_ATTEMPT='3')
         for mismatch in [dict(CASE_KEY='g4-execution-1'), dict(GROUP_PREFIX='g2')]:
             with patch.dict(os.environ, mismatch), self.assertRaisesRegex(RuntimeError, 'eligible case'):
                 plan.load_case()

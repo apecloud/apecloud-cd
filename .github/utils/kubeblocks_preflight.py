@@ -136,28 +136,9 @@ def can(verbs, resource, *flags):
         require(answer.strip() == 'yes', f'Runner 缺少 {verb} {resource} 权限')
 
 
-def check_role(name):
-    resource = 'clusterroles.rbac.authorization.k8s.io/' + name
-    role = get(resource)
-    require(role['metadata']['name'] == name and role.get('rules'), f'{name} 不存在或无规则')
-    for rule in role['rules']:
-        require(rule.get('verbs') and (rule.get('resources') or rule.get('nonResourceURLs')),
-                f'{name} 规则无效')
-        for key in ('verbs', 'apiGroups', 'resources', 'resourceNames', 'nonResourceURLs'):
-            require(not any('*' in s for s in rule.get(key, [])), f'{name} 含通配授权')
-        if name == 'kb-e2e-reader':
-            require(set(rule['verbs']) <= {'get', 'list', 'watch'}, f'{name} 包含写权限')
-    can('bind', resource)
-
-
 def rbac_check(plan):
-    engines = bool(plan['pre'] or plan['execution'] or plan.get('service'))
-    if plan['install']:
+    if plan['install'] or plan['pre'] or plan['execution'] or plan.get('service'):
         can('bind', 'clusterroles.rbac.authorization.k8s.io/cluster-admin')
-    if engines:
-        check_role('kb-e2e-engine')
-        check_role('kb-e2e-reader')
-        can('get create delete', 'rolebindings.rbac.authorization.k8s.io', '-A')
     can('get list create delete', 'clusterrolebindings.rbac.authorization.k8s.io')
     can('get list create delete', 'namespaces')
     for resource in ('pods', 'secrets', 'configmaps', 'serviceaccounts'):

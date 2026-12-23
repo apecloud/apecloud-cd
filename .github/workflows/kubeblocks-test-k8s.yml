@@ -416,6 +416,7 @@ jobs:
     secrets: inherit
 
   engines:
+    name: ${{ matrix.engine.name }}
     needs: [prepare, provision, preflight, eligible, target]
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
@@ -425,7 +426,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        index: ${{ fromJSON(needs.eligible.outputs.execution) }}
+        engine: ${{ fromJSON(needs.eligible.outputs.execution) }}
         # A partial rerun can reuse an artifact produced by an earlier attempt.
         test:
           - attempt: ${{ needs.eligible.outputs.attempt }}
@@ -442,8 +443,8 @@ jobs:
       k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
       artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
       test: ${{ toJSON(matrix.test) }}
-      case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.index) }}
-      test-type-name: ${{ matrix.test.name || format('index {0}', matrix.index) }}
+      case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.engine.index) }}
+      test-type-name: ${{ matrix.test.name || matrix.engine.name }}
       random-suffix: ${{ needs.target.outputs.random-suffix }}
     secrets: inherit
 

@@ -1557,7 +1557,7 @@ def send_kbcli_message(url_v, result_v, title_v, matrix=False):
                 "elements": [
                     {
                         "tag": "markdown",
-                        "content": f"**Type**\n<a href='{run_url}'>查看运行</a>" if run_url else "**Type**",
+                        "content": "**Type**",
                         "text_align": "center"
                     }
                 ]

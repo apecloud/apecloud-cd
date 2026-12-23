@@ -70,7 +70,7 @@ def eligible(plan):
             ready[index] = dict(item, pre_record=available.get(key, {}))
     require(len({item['case_key'] for item in ready.values()}) == len(ready), 'Duplicate eligible case key')
     Path('eligible.json').write_text(json.dumps(ready))
-    output('execution', list(ready))
+    output('execution', [dict(index=i, name=item['name']) for i, item in ready.items()])
     output('blocked', blocked)
     if blocked:
         print('::warning::Blocked by missing pre-test data: ' +

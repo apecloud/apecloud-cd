@@ -255,10 +255,12 @@ class MatrixTest(unittest.TestCase):
         self.assertIn('service', jobs['service-report']['needs'])
         self.assertIn('service-report', jobs['finish']['needs'])
         self.assertIn('needs.prepare.outputs.service_matrix', jobs['service']['strategy']['matrix']['test'])
-        self.assertIn('needs.eligible.outputs.execution', jobs['engines']['strategy']['matrix']['index'])
+        self.assertIn('needs.eligible.outputs.execution', jobs['engines']['strategy']['matrix']['engine'])
+        self.assertEqual(jobs['engines']['name'], '${{ matrix.engine.name }}')
+        self.assertEqual(jobs['engines']['with']['test-type-name'], '${{ matrix.test.name || matrix.engine.name }}')
         self.assertEqual(jobs['engines']['strategy']['matrix']['test'],
                          [{'attempt': '${{ needs.eligible.outputs.attempt }}'}])
-        self.assertIn('matrix.index', jobs['engines']['with']['case-key'])
+        self.assertIn('matrix.engine.index', jobs['engines']['with']['case-key'])
         self.assertEqual(jobs['engines']['with'], jobs['service']['with'])
         for token in ("inputs.cluster-mode == 'existing'", "needs.engines.result == 'failure'",
                       "needs.target.outputs.test-result == '[PASSED]'", '!cancelled()', '!inputs.dry-run'):

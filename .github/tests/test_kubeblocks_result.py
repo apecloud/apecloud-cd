@@ -220,7 +220,7 @@ class ResultTest(unittest.TestCase):
         cards = [json.loads(json.loads(c.kwargs['data'])['card']) for c in self.post.call_args_list]
         run = BASE.removesuffix('/job/')
         for card in cards:
-            self.assertIn(run, card['elements'][0]['columns'][0]['elements'][0]['content'])
+            self.assertEqual(card['elements'][0]['columns'][0]['elements'][0]['content'], '**Type**')
         labels = [c['elements'][1]['columns'][0]['elements'][0]['content'] for c in cards]
         self.assertEqual(labels, [f"<a href='{BASE}7'>one</a>", f"<a href='{run}'>two</a>", 'three'])
         with patch.dict(os.environ, GITHUB_RUN_ID=''):

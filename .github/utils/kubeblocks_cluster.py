@@ -215,15 +215,9 @@ def provision():
         create('Namespace', data, labels('data', key, attempt))
     create('ServiceAccount', 'kb-test', tags, ns, automountServiceAccountToken=False)
     subject = dict(kind='ServiceAccount', name='kb-test', namespace=ns)
-    def bind(role, namespace=None):
-        ref = dict(apiGroup='rbac.authorization.k8s.io', kind='ClusterRole', name=role)
-        create('RoleBinding' if namespace else 'ClusterRoleBinding', ns, tags, namespace,
-               subjects=[subject], roleRef=ref)
-    if install:
-        bind('cluster-admin')
-    else:
-        bind('kb-e2e-reader')
-        bind('kb-e2e-engine', data)
+    # Dedicated E2E clusters only. Engine suites also manage cluster-wide addons.
+    ref = dict(apiGroup='rbac.authorization.k8s.io', kind='ClusterRole', name='cluster-admin')
+    create('ClusterRoleBinding', ns, tags, subjects=[subject], roleRef=ref)
     # Build a new client configuration using only endpoint, trust anchor and a bounded SA token.
     cfg = json.loads(kube('config', 'view', '--raw', '--flatten', '--minify', '-o', 'json'))
     cluster = cfg['clusters'][0]['cluster']
@@ -253,16 +247,12 @@ def record_data():
 
 
 def cleanup():
-    ns, data = E['TEST_NAMESPACE'], E['DATA_NAMESPACE']
+    ns = E['TEST_NAMESPACE']
     tags = labels('task', E['CASE_KEY'], E['GITHUB_RUN_ATTEMPT'])
     errors = []
-    operations = [('clusterrolebinding', ns, tags)]
-    if ns != data and E['TEST_TYPE'] != '0':
-        operations.append(('rolebinding', ns, tags, '-n', data))
-    operations.append(('namespace', ns, tags))
-    for args in operations:
+    for kind in ('clusterrolebinding', 'namespace'):
         try:
-            remove(*args)
+            remove(kind, ns, tags)
         except (RuntimeError, subprocess.CalledProcessError) as exc:
             errors.append(str(exc))
     require(not errors, 'Cleanup failed: ' + ', '.join(errors))
