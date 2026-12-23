@@ -153,7 +153,7 @@ def check_role(name):
 def rbac_check(plan):
     engines = bool(plan['pre'] or plan['execution'] or plan.get('service'))
     if plan['install']:
-        check_role('kb-e2e-installer')
+        can('bind', 'clusterroles.rbac.authorization.k8s.io/cluster-admin')
     if engines:
         check_role('kb-e2e-engine')
         check_role('kb-e2e-reader')

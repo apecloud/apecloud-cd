@@ -216,12 +216,14 @@ def provision():
     create('ServiceAccount', 'kb-test', tags, ns, automountServiceAccountToken=False)
     subject = dict(kind='ServiceAccount', name='kb-test', namespace=ns)
     def bind(role, namespace=None):
-        ref = dict(apiGroup='rbac.authorization.k8s.io', kind='ClusterRole', name='kb-e2e-' + role)
+        ref = dict(apiGroup='rbac.authorization.k8s.io', kind='ClusterRole', name=role)
         create('RoleBinding' if namespace else 'ClusterRoleBinding', ns, tags, namespace,
                subjects=[subject], roleRef=ref)
-    bind('installer' if install else 'reader')
-    if not install:
-        bind('engine', data)
+    if install:
+        bind('cluster-admin')
+    else:
+        bind('kb-e2e-reader')
+        bind('kb-e2e-engine', data)
     # Build a new client configuration using only endpoint, trust anchor and a bounded SA token.
     cfg = json.loads(kube('config', 'view', '--raw', '--flatten', '--minify', '-o', 'json'))
     cluster = cfg['clusters'][0]['cluster']

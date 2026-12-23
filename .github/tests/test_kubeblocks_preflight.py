@@ -94,8 +94,10 @@ class PreflightTest(unittest.TestCase):
     def test_fresh_cluster_without_parallel_limit(self):
         self.check(True)
         calls = '\n'.join(self.calls)
-        for role in ('installer', 'engine', 'reader'):
-            self.assertIn('auth can-i bind clusterroles.rbac.authorization.k8s.io/kb-e2e-' + role, calls)
+        for role in ('cluster-admin', 'kb-e2e-engine', 'kb-e2e-reader'):
+            self.assertIn('auth can-i bind clusterroles.rbac.authorization.k8s.io/' + role, self.calls)
+        self.assertNotIn('kb-e2e-installer', calls)
+        self.assertNotIn('get clusterroles.rbac.authorization.k8s.io/cluster-admin', calls)
         self.assertIn('auth can-i create serviceaccounts --subresource=token -A', calls)
         self.assertIn('configmaps/kb-e2e-owner -n kube-system', calls)
         self.assertNotIn('kubeblocks.io', calls)
@@ -103,8 +105,9 @@ class PreflightTest(unittest.TestCase):
     def test_discovery_and_permission_failures(self):
         self.api.append('clusters.apps.kubeblocks.io')
         for prefix in ('get nodes', 'get pods', 'get storageclasses', 'api-resources',
-                       'get clusterroles.rbac.authorization.k8s.io/kb-e2e-installer',
-                       'auth can-i delete clusters.apps.kubeblocks.io', 'auth can-i bind',
+                       'get clusterroles.rbac.authorization.k8s.io/kb-e2e-engine',
+                       'auth can-i bind clusterroles.rbac.authorization.k8s.io/cluster-admin',
+                       'auth can-i delete clusters.apps.kubeblocks.io',
                        'auth can-i create rolebindings', 'auth can-i create serviceaccounts --subresource',
                        'auth can-i patch configmaps/kb-e2e-owner'):
             with self.subTest(prefix=prefix):
@@ -121,6 +124,11 @@ class PreflightTest(unittest.TestCase):
         self.check(reason='包含写权限')
         self.role_rules = {'kb-e2e-engine': []}
         self.check(reason='无规则')
+
+    def test_engine_only(self):
+        self.plan['install'] = []
+        self.check(True)
+        self.assertNotIn('cluster-admin', '\n'.join(self.calls))
 
     def test_install_only(self):
         self.plan['execution'] = []

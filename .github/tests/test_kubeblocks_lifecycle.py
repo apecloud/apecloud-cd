@@ -129,6 +129,24 @@ class Lifecycle(unittest.TestCase):
                 cluster.provision()
             kube.assert_not_called()
 
+    def test_task_role_bindings(self):
+        env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy', RESOURCE_KEY='pg',
+                   REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
+        for task, stage in [('0', 'install'), ('2', 'pre')]:
+            with self.subTest(task=task), patch.dict(os.environ, env, TEST_TYPE=task, STAGE=stage), \
+                    patch.object(cluster, 'check_stage'), patch.object(cluster, 'create') as create, \
+                    patch.object(cluster, 'kube', side_effect=RuntimeError('stop before token creation')):
+                with self.assertRaisesRegex(RuntimeError, 'stop before token creation'):
+                    cluster.provision()
+                ns = create.call_args_list[0].args[1]
+                bindings = [c for c in create.call_args_list if c.args[0].endswith('Binding')]
+                expected = [('ClusterRoleBinding', None, 'cluster-admin')] if task == '0' else [
+                    ('ClusterRoleBinding', None, 'kb-e2e-reader'),
+                    ('RoleBinding', 'kb-data-42-2-pg', 'kb-e2e-engine')]
+                self.assertEqual([(c.args[0], c.args[3], c.kwargs['roleRef']['name']) for c in bindings], expected)
+                for binding in bindings:
+                    self.assertEqual(binding.kwargs['subjects'], [dict(kind='ServiceAccount', name='kb-test', namespace=ns)])
+
     def test_registry_secret_is_scoped_to_task(self):
         env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy:pass',
                    STAGE='pre', RESOURCE_KEY='pg', REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
