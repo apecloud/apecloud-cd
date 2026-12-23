@@ -26,7 +26,10 @@ def case(name, stage='current', category='community', group='g1'):
 
 
 def job(item, number, conclusion='success', **extra):
-    return dict(name=f'group / nested / test {item["name"]} [kb:{item["case_key"]}]',
+    group = item['case_key'].split('-', 1)[0]
+    prefix = '' if group == 'single' else group + ' '
+    stage = {'pre': 'pre', 'service': 'service'}.get(item['stage'], 'test')
+    return dict(name=f'group / nested / {prefix}{stage} {item["name"]}',
                 id=number, html_url=BASE + str(number), conclusion=conclusion, **extra)
 
 
@@ -104,11 +107,42 @@ class ResultTest(unittest.TestCase):
         self.plan['indexed_group'] = 'g1'
         os.environ['GITHUB_RUN_ATTEMPT'] = '2'
         self.artifact(b, attempt=1)
-        self.get.side_effect = [response([job(dict(name='other', case_key='g2-execution-1'), 99)]),
-                                response([job(dict(name='index 1', case_key='g1-execution-1'), 42)])]
+        self.get.side_effect = [response([job(case('two', group='g2'), 99)]),
+                                response([job(case('engine-1'), 42)])]
         community, _ = self.collect(failed=True)
         self.assertIn('two|[PASSED]', community)
         self.assertTrue(community.endswith(BASE + '42'))
+
+    def test_cancelled_single_job_does_not_inherit_pass(self):
+        os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+        item = case('redis', group='single')
+        self.plan.update(indexed_group='single', execution=[item])
+        self.artifact(item)
+        self.get.return_value = response([
+            job(case('redis'), 1), job(case('redis', 'service', group='single'), 2),
+            dict(name='redis / test redis', id=3, html_url=BASE + '3', conclusion='cancelled')])
+        text, _ = self.collect(failed=True)
+        self.assertIn('缺失结果 cancelled', text)
+        self.assertTrue(text.endswith(BASE + '3'))
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_legacy_index_and_new_name_in_partial_rerun(self):
+        os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+        a, b = self.plan['execution'] = [case('one'), case('two')]
+        self.plan['indexed_group'] = 'g1'
+        self.artifact(a)
+        self.artifact(b, 2)
+        old = job(a, 1)
+        old['name'] = 'one / test one [kb:g1-execution-0]'
+        self.get.side_effect = [response([job(b, 2)]), response([old])]
+        rows = self.collect()[0].split('##')
+        self.assertTrue(rows[0].endswith(BASE + '1'))
+        self.assertTrue(rows[1].endswith(BASE + '2'))
+
+    def test_ambiguous_display_name_rejected(self):
+        self.plan['execution'] = [case('one'), dict(case('two'), name='one')]
+        with self.assertRaisesRegex(ValueError, 'ambiguous job name'):
+            self.collect()
 
     def test_pagination_by_link(self):
         item = case('redis')
@@ -147,9 +181,8 @@ class ResultTest(unittest.TestCase):
         install = case('install-kubeblocks', 'install')
         self.plan.update(install=[install], execution=[case('mogdb'), case('yashandb')])
         self.get.return_value = response([
-            dict(name=f'caller / preflight [kb:{group}-preflight]', id=n,
-                 html_url=BASE + str(n), conclusion='failure')
-            for n, group in enumerate(('other', 'single'), 1)])
+            dict(name=f'caller / {title}', id=n, html_url=BASE + str(n), conclusion='failure')
+            for n, title in enumerate(('g1 preflight', 'preflight'), 1)])
         text, _ = self.collect(failed=True)
         self.assertIn('install-kubeblocks|[BLOCKED]', text)
         self.assertEqual(text.count('前置阻断'), 3)

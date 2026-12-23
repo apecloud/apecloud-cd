@@ -35,6 +35,14 @@ class MatrixTest(unittest.TestCase):
         settings.update(env)
         return matrix.build(self.config, settings)[0]
 
+    def test_short_namespace_collision(self):
+        config = copy.deepcopy(self.config)
+        config['engines'].append(dict(id=999, enabled=True, category='community', storage='none',
+                                      variants=[dict(name='pre-mogdb', variant='default', stages=['current'], args='')]))
+        env = dict(KB_VERSION='v1.0.2', KB_PRE_VERSION='v0.9.1', TEST_TYPE='mogdb|pre-mogdb')
+        with self.assertRaisesRegex(ValueError, 'Namespace collision: single-pre-mogdb-default and single-current-pre-mogdb-default'):
+            matrix.build(config, env)
+
     def test_archive_inventory(self):
         disabled = {22, 26, 30, 31, 35, 37, 39, 40, 50, 63, 64, 65}
         all_names = '|'.join(v['name'] for _, v in self.variants.values())

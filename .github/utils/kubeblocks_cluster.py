@@ -143,6 +143,16 @@ def mark():
     create('ConfigMap', OWNER[1], {}, 'kube-system', data=dict(generation(), version=version))
 
 
+def task_suffix(group, stage, resource):
+    parts = []
+    if group != 'single':
+        parts.append(group)
+    if stage != 'current':
+        parts.append(stage)
+    parts.append(resource.removesuffix('-default'))
+    return '-'.join(parts)
+
+
 def data_name(key, attempt):
     return dns(f"kb-data-{E['GITHUB_RUN_ID']}-{attempt}-{key}")
 
@@ -188,8 +198,9 @@ def provision():
     check_stage()
     attempt = E['GITHUB_RUN_ATTEMPT']
     case, key = E['CASE_KEY'], E['RESOURCE_KEY']
-    ns = dns(f"kb-e2e-{E['GITHUB_RUN_ID']}-{attempt}-{case}")
-    pod = dns(f"kubeblocks-e2e-{E['KB_VERSION']}-{E['GITHUB_RUN_ID']}-{E['TEST_NAME']}-{secrets.token_hex(4)}")
+    suffix = task_suffix(E['GROUP_PREFIX'], E['STAGE'], key)
+    ns = dns(f"kb-e2e-{E['GITHUB_RUN_ID']}-{attempt}-{suffix}")
+    pod = f'kb-e2e-runner-{secrets.token_hex(3)}'
     install = E['TEST_TYPE'] == '0'
     data = ns
     if E['REQUIRES_PRE'] == 'true' and E['STAGE'] == 'current':

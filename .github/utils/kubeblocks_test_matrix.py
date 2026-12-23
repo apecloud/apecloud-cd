@@ -8,6 +8,8 @@ import shlex
 import subprocess
 import sys
 
+from kubeblocks_cluster import task_suffix
+
 CATALOG = Path(__file__).with_name('kubeblocks-test-cases.yaml')
 SLUG = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 VERSION = r'v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?'
@@ -244,6 +246,7 @@ def build(config, env):
     extra = parse_args(env.get('ARGS', ''))
     plan = {name: [] for name in ('pre', 'current', 'service', 'install', 'execution')}
     details, keys = [], set()
+    task_names = {}
     skipped_cases = []
 
     def add(section, phase, engine, name, variant, resource, args, reason='', requires=False, conditions=None,
@@ -256,6 +259,10 @@ def build(config, env):
             if source in selected:
                 skipped_cases.append((name, str(engine['id']), phase, reason))
             return
+        if mode == 'existing':
+            suffix = task_suffix(group, phase, resource)
+            other = task_names.setdefault(suffix, case)
+            check(other == case, f'Namespace collision: {other} and {case}')
         argv = shlex.split(args)
         for option, value in extra.items():
             check(option not in argv, f'{option}: conflict with {case}')

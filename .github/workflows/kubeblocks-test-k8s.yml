@@ -242,7 +242,7 @@ jobs:
     secrets: inherit
 
   preflight:
-    name: preflight [kb:${{ inputs.group-prefix }}-preflight]
+    name: ${{ inputs.group-prefix != 'single' && format('{0} ', inputs.group-prefix) || '' }}preflight
     needs: [prepare, provision]
     outputs:
       server_version: ${{ steps.metadata.outputs.server_version }}

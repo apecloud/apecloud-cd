@@ -18,7 +18,7 @@ CREDENTIALS = ('JIHULAB_ACCESS_TOKEN', 'JIHULAB_ACCESS_USER')
 # These options are owned by the phase or by testinfra. Accept older generated
 # Boolean defaults but never forward them, even when expressed as --key=value.
 MANAGED_BOOL = {'-rn', '--random-namespace', '-kr', '--keep-resource', '-go', '--generate-output',
-                '-oc', '--only-cluster', '-u', '--upgrade'}
+                '-oc', '--only-cluster', '-u', '--upgrade', '-vs', '--volume-snapshot'}
 RESERVED = {'-t', '--type', '-v', '--version', '-kv', '--kubeblocks-version', '-pv', '--previous-version',
             '-n', '--namespace', '-rs', '--random-suffix', '--data-namespace', '--kubeconfig', '--service-account',
             '-jt', '-ju', '-ak', '-sk', '-cn', '-cp', '-rg', '--cluster-name', '--cloud-provider', '--region'}
@@ -61,6 +61,8 @@ def suite_args(stage, previous):
         args.append(key)
         if equal:
             args.append(value)
+    # Disable CSI backups independently of object storage and engine-native backups.
+    args.extend(['--volume-snapshot', 'false'])
     if stage in ('upgrade', 'install'):
         args.extend(['--upgrade', 'true'])
         if '--config-s3' not in args and '-cs' not in args:

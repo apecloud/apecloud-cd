@@ -55,7 +55,28 @@ class PodAdapterTests(unittest.TestCase):
                 '-rn false --only-cluster true -oc -go true --generate-output false'))
             self.assertNotIn('--previous-version', cmd)
             self.assertNotIn('--pre-test', cmd)
-            self.assertEqual(args, ['--config-s3', 'true', '--upgrade', 'true'])
+            self.assertEqual(args[args.index('--upgrade') + 1], 'true')
+            self.assertFalse(set(args) & {'--keep-resource', '--random-namespace', '--only-cluster', '--generate-output'})
+
+    def test_only_volume_snapshot_is_disabled_in_all_phases(self):
+        for stage in ('install-previous', 'pre', 'upgrade', 'install', 'current', 'service'):
+            with self.subTest(stage=stage):
+                kind = '2' if stage in ('pre', 'current', 'service') else '0'
+                _, args = self.args(STAGE=stage, TEST_TYPE=kind, TEST_ARGS=(
+                    '--config-s3 true --volume-snapshot=true -eb true -ldb=true'))
+                self.assertEqual(args.count('--volume-snapshot'), 1)
+                self.assertEqual(args[args.index('--volume-snapshot') + 1], 'false')
+                for key in ('-eb', '-ldb', '--config-s3'):
+                    self.assertEqual(args.count(key), 1)
+                    self.assertEqual(args[args.index(key) + 1], 'true')
+                self.assertFalse(set(args) & {'--enable-backup', '--large-data-backup', '--test-ops'})
+
+    def test_object_storage_and_cow_operations_are_preserved(self):
+        ops = 'backup,restore,wal-g,xtrabackup,snapshot,cow'
+        _, args = self.args(TEST_TYPE='82', TEST_ARGS=f'-vs true --test-ops={ops}')
+        self.assertEqual(args[args.index('--test-ops') + 1], ops)
+        self.assertNotIn('-vs', args)
+        self.assertFalse(set(args) & {'--enable-backup', '--large-data-backup', '--config-s3'})
 
     def test_standalone_and_service(self):
         for stage in ('current', 'service'):

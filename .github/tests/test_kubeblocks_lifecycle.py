@@ -169,6 +169,40 @@ class Lifecycle(unittest.TestCase):
                 cluster.provision()
             kube.assert_not_called()
 
+    def test_short_task_names(self):
+        for group, stage, key, expected in [
+                ('single', 'current', 'mogdb-default', 'mogdb'),
+                ('single', 'pre', 'mogdb-default', 'pre-mogdb'),
+                ('g1', 'current', 'mogdb-default', 'g1-mogdb'),
+                ('g4', 'service', 'mysql-8', 'g4-service-mysql-8'),
+                ('single', 'current', 'mysql-orc-proxy', 'mysql-orc-proxy'),
+                ('single', 'install-previous', 'kubeblocks', 'install-previous-kubeblocks')]:
+            with self.subTest(expected=expected):
+                self.assertEqual(cluster.task_suffix(group, stage, key), expected)
+
+    def test_short_names_preserve_ownership_and_sweep(self):
+        key = 'single-current-mogdb-default'
+        env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy', RESOURCE_KEY='mogdb-default',
+                   CASE_KEY=key, GROUP_PREFIX='single', GITHUB_RUN_ID='51278818126',
+                   REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
+        with patch.dict(os.environ, env), patch.object(cluster, 'check_stage'), \
+                patch.object(cluster, 'create') as create, patch.object(cluster, 'kube', side_effect=RuntimeError('stop')):
+            with self.assertRaisesRegex(RuntimeError, 'stop'):
+                cluster.provision()
+            values = dict(line.split('=', 1) for line in Path('env').read_text().splitlines())
+            ns = 'kb-e2e-51278818126-2-mogdb'
+            self.assertEqual(values['TEST_NAMESPACE'], ns)
+            self.assertEqual(values['DATA_NAMESPACE'], ns)
+            self.assertRegex(values['TEST_POD_NAME'], r'^kb-e2e-runner-[0-9a-f]{6}$')
+            tags = cluster.labels('task', key, '2')
+            self.assertEqual(create.call_args_list[0].args, ('Namespace', ns, tags))
+            rows = {'items': [{'metadata': {'name': ns, 'labels': tags}}]}
+            with patch.object(cluster, 'stopped'), patch.object(cluster, 'get', return_value=rows), \
+                    patch.object(cluster, 'remove') as remove:
+                cluster.sweep()
+                self.assertEqual([c.args for c in remove.call_args_list],
+                                 [('clusterrolebinding', ns, tags), ('namespace', ns, tags)])
+
     def test_task_role_bindings(self):
         env = dict(ALIYUN_USER='test', ALIYUN_PASSWORD='dummy', RESOURCE_KEY='pg',
                    REQUIRES_PRE='false', RUNNER_TEMP='.', GITHUB_ENV='env')
@@ -260,11 +294,14 @@ class Lifecycle(unittest.TestCase):
     def test_engine_display_names_follow_original_plan_indices(self):
         items = [dict(name=name, id=engine_id) for name, engine_id in
                  [('yashandb', '47'), ('postgresql-etcd', '2'), ('mogdb', '43')]]
+        items[1]['variant'] = 'etcd'
+        items.append(dict(name='postgresql-17', id='2', stage='service'))
         plan.prepare(dict(execution=items, pre=[], install=[], service=[]))
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
         names = json.loads(output['engine_names'])
         ids = json.loads(output['engine_ids'])
         self.assertEqual(names[1], 'postgresql-etcd')
+        self.assertEqual(ids, [47, 0, 43, 0])
         self.assertEqual([(names[i], ids[i]) for i in [0, 2]], [('yashandb', 47), ('mogdb', 43)])
 
     def test_reuse_matrix_only_exports_indices(self):

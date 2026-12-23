@@ -117,7 +117,28 @@ def list_jobs(repo, run_id, attempt, token):
         page += 1
 
 
-def job_history(cases, artifacts, repo, run_id, attempt, token, markers):
+def job_names(cases, markers):
+    """Map exact leaf names to case keys, independent of reusable workflow callers."""
+    indices = {key: marker.rsplit('-', 1)[1] for marker, key in markers.items()}
+    names = {}
+    for key, item in cases.items():
+        group = key.split('-', 1)[0]
+        prefix = '' if group == 'single' else group + ' '
+        if key in indices:
+            labels = [f"test {item['name']}", f"test engine-{indices[key]}"]
+        elif item['stage'] == 'preflight':
+            labels = ['preflight']
+        else:
+            stage = item['stage'] if item['stage'] in ('pre', 'service') else 'test'
+            labels = [f"{stage} {item['name']}"]
+        for label in labels:
+            name = prefix + label
+            if names.setdefault(name, key) != key:
+                raise ValueError(f'ambiguous job name: {name}')
+    return names
+
+
+def job_history(cases, artifacts, repo, run_id, attempt, token, markers, names):
     # A skipped job is not a new execution. A cancelled job without an
     # artifact IS a new execution and must never inherit an earlier pass.
     remaining = set(cases)
@@ -134,10 +155,10 @@ def job_history(cases, artifacts, repo, run_id, attempt, token, markers):
                 if not token or not repo or not run_id:
                     raise ValueError('missing GitHub configuration')
                 for job in list_jobs(repo, run_id, number, token):
-                    marker = MARKER.search(job.get('name') or '')
-                    if not marker:
-                        continue
-                    key = markers.get(marker[1], marker[1])
+                    leaf = (job.get('name') or '').rsplit(' / ', 1)[-1]
+                    # Earlier attempts may still have the old [kb:...] suffix.
+                    marker = MARKER.search(leaf)
+                    key = markers.get(marker[1], marker[1]) if marker else names.get(leaf)
                     if key not in remaining:
                         continue
                     if str(job.get('run_attempt', number)) != str(number) or str(job.get('run_id', run_id)) != run_id:
@@ -244,7 +265,7 @@ def merge(plan, results):
         installs.add(preflight)
         artifacts[preflight][attempt].append({'result': FAILED})
     history = job_history(cases.keys() - explicitly_blocked, artifacts, repo, run_id, attempt,
-                          os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN'), markers)
+                          os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN'), markers, job_names(cases, markers))
     categories = {item['category'] for key, item in cases.items() if key not in installs}
     messages = {category: [] for category in CATEGORIES}
     statuses = {}

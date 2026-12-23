@@ -22,7 +22,10 @@ def prepare(plan):
         output('service_matrix', plan['service'])
     # Preserve plan positions even when eligible later blocks some cases.
     output('engine_names', [item['name'] for item in plan['execution']])
-    output('engine_ids', [int(item['id']) for item in plan['execution']])
+    # Catalog IDs only identify default engines. Use the null catalog entry (0)
+    # for variants so a missing engine_names output falls back to engine-{index}.
+    output('engine_ids', [int(item['id']) if item.get('variant', 'default') == 'default'
+                          and item.get('stage') != 'service' else 0 for item in plan['execution']])
     output('pre', plan['pre'])
     if plan['install']:
         output('first', plan['install'][0])
