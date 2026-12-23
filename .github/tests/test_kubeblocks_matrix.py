@@ -151,16 +151,28 @@ class MatrixTest(unittest.TestCase):
     def test_cd_release_checkout(self):
         workflow = ROOT / 'workflows/kubeblocks-test-k8s.yml'
         steps = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs.prepare.steps', str(workflow)]))
-        guard = steps[0]['run']
-        self.assertIn('refs/tags/v0.2.24', steps[1]['with']['ref'])
+        resolve = steps[0]['run']
+        self.assertEqual(steps[1]['with']['ref'], '${{ steps.cd-ref.outputs.ref || env.CONFIG_REF }}')
+        for ref, expected in [('main', 'refs/heads/main'), ('v0.2.24', 'refs/tags/v0.2.24'),
+                              ('v0.2.25', 'refs/tags/v0.2.25'), ('v1.0.3-beta.23', 'refs/tags/v1.0.3-beta.23'),
+                              ('refs/tags/vnext', 'refs/tags/vnext'), ('a' * 40, 'a' * 40),
+                              ('0.2.25', None), ('refs/tags/0.2.25', None), ('feature/test', None),
+                              ('V1.0', None), ('vbad..tag', None), ('', None)]:
+            with self.subTest(ref=ref), tempfile.TemporaryDirectory() as cwd:
+                output = Path(cwd, 'output')
+                env = dict(os.environ, CONFIG_REF=ref, GITHUB_OUTPUT=str(output))
+                result = subprocess.run(['bash', '-e', '-c', resolve], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
+                if expected:
+                    self.assertEqual(output.read_text(), f'ref={expected}\n')
         validate = next(step['run'] for step in steps if step.get('id') == 'plan')
         before_python = validate.split('python3 .github/utils/kubeblocks_plan.py validate')[0]
         sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-        for ref, approved, valid in [('v0.2.24', '', True), ('v0.2.24', sha, True),
-                                     ('v0.2.24', '0' * 40, False), (sha, sha, True),
-                                     ('main', '', False), ('v0.2.25', '', False)]:
+        for ref, approved, valid in [('v0.2.25', '', True), ('v0.2.25', sha, True),
+                                     ('v0.2.25', '0' * 40, False), (sha, sha, True),
+                                     ('main', '', True), ('main', sha, True), ('main', '0' * 40, False)]:
             env = dict(os.environ, CONFIG_REF=ref, APPROVED_CD_SHA=approved, CLUSTER_MODE='existing', DRY_RUN='false')
-            result = subprocess.run(['bash', '-e', '-c', guard + '\n' + before_python + '\necho "$CONFIG_REF"'],
+            result = subprocess.run(['bash', '-e', '-c', before_python + '\necho "$CONFIG_REF"'],
                                     cwd=ROOT, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, valid, (ref, approved, result.stderr))
             if valid:

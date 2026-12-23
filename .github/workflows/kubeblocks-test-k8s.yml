@@ -165,14 +165,25 @@ jobs:
       kb_pre_version: ${{ steps.plan.outputs.kb_pre_version }}
       origin: ${{ steps.plan.outputs.origin }}
     steps:
-      - name: Require the CD release tag or a pinned commit before using the slot
+      - name: Resolve CD branch, tag or commit
+        id: cd-ref
         if: inputs.cluster-mode == 'existing' && !inputs.dry-run
         run: |
-          [[ "$CONFIG_REF" == v0.2.24 || "$CONFIG_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          ref=$CONFIG_REF
+          if [[ $ref == main || $ref == refs/heads/main ]]; then
+            ref=refs/heads/main
+          elif [[ ! $ref =~ ^[0-9a-fA-F]{40}$ ]]; then
+            ref="refs/tags/${ref#refs/tags/}"
+            if [[ $ref != refs/tags/v?* ]] || ! git check-ref-format "$ref"; then
+              echo '::error::Set APECD_REF to main, a tag starting with v, or a full commit SHA.'
+              exit 1
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: apecloud/apecloud-cd
-          ref: ${{ env.CONFIG_REF == 'v0.2.24' && 'refs/tags/v0.2.24' || env.CONFIG_REF }}
+          ref: ${{ steps.cd-ref.outputs.ref || env.CONFIG_REF }}
           persist-credentials: false
       - name: Validate the caller and generate the execution plan
         id: plan
