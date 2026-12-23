@@ -343,6 +343,7 @@ jobs:
       KB_PRE_VERSION: ${{ needs.prepare.outputs.kb_pre_version }}
     outputs:
       execution: ${{ steps.gate.outputs.execution }}
+      attempt: ${{ github.run_attempt }}
       blocked: ${{ steps.gate.outputs.blocked }}
       suffix: ${{ steps.gate.outputs.suffix }}
     steps:
@@ -394,7 +395,8 @@ jobs:
     needs: [prepare, provision, previous, eligible]
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.eligible.result == 'success' &&
-      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != ''
+      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != '' &&
+      needs.eligible.outputs.attempt != ''
     uses: ./.github/workflows/kubeblocks-test.yml
     with:
       cluster-mode: ${{ inputs.cluster-mode }}
@@ -418,11 +420,15 @@ jobs:
     if: >-
       always() && !cancelled() && !inputs.dry-run && needs.preflight.result == 'success' &&
       needs.target.result == 'success' && needs.target.outputs.test-result == '[PASSED]' &&
-      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != ''
+      needs.eligible.outputs.execution != '[]' && needs.eligible.outputs.execution != '' &&
+      needs.eligible.outputs.attempt != ''
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON(needs.eligible.outputs.execution) }}
+        index: ${{ fromJSON(needs.eligible.outputs.execution) }}
+        # A partial rerun can reuse an artifact produced by an earlier attempt.
+        test:
+          - attempt: ${{ needs.eligible.outputs.attempt }}
     uses: ./.github/workflows/kubeblocks-test.yml
     with: &engine-inputs
       cluster-mode: ${{ inputs.cluster-mode }}
@@ -436,8 +442,8 @@ jobs:
       k8s-cluster-name: ${{ needs.provision.outputs.k8s-cluster-name }}
       artifact-name: cicd-${{ inputs.CLOUD_PROVIDER }}-${{ github.run_id }}-${{ inputs.group-prefix }}
       test: ${{ toJSON(matrix.test) }}
-      case-key: ${{ matrix.test.case_key }}
-      test-type-name: ${{ matrix.test.name }}
+      case-key: ${{ matrix.test.case_key || format('{0}-execution-{1}', inputs.group-prefix, matrix.index) }}
+      test-type-name: ${{ matrix.test.name || format('index {0}', matrix.index) }}
       random-suffix: ${{ needs.target.outputs.random-suffix }}
     secrets: inherit
 
@@ -489,7 +495,9 @@ jobs:
           jq --argjson blocked "$BLOCKED" '
             if env.SERVICE_REPORT == "true" then
               {install: [], pre: [], execution: .service}
-            else .blocked=$blocked end
+            else .execution as $cases | .blocked=[$blocked[] as $i | $cases[$i].case_key]
+              | .indexed_group=env.GROUP_PREFIX
+            end
           ' plan.json > expected.json
           python3 .github/utils/kubeblocks-test-result.py --plan expected.json --results results
       - name: Community results
@@ -499,9 +507,9 @@ jobs:
         if: always() && !inputs.dry-run && steps.merge.outcome == 'success'
         run: python3 .github/utils/send_mesage.py --send-type kbcli --result-file enterprise.txt --url "$WEBHOOK" --title "$TITLE Enterprise"
       - name: Check execution matrix delivery
-        if: always() && env.SERVICE_REPORT != 'true' && needs.eligible.result == 'success' && needs.eligible.outputs.execution == ''
+        if: always() && env.SERVICE_REPORT != 'true' && needs.eligible.result == 'success' && (needs.eligible.outputs.execution == '' || needs.eligible.outputs.attempt == '')
         run: |
-          echo '::error::Missing eligible.execution job output. Check eligible logs for a skipped output. Installation and engine tests could not start.'
+          echo '::error::Missing eligible.execution or eligible.attempt job output. Check eligible logs for a skipped output. Installation and engine tests could not start.'
           exit 1
       - name: Require complete results and exact links
         if: always() && !inputs.dry-run

@@ -58,7 +58,11 @@ def read_plan(path):
     blocked = set(plan.get('blocked', []))
     if blocked - cases.keys():
         raise ValueError('blocked case missing from plan')
-    return cases, {item['case_key'] for item in plan['install']}, blocked
+    markers = {}
+    if plan.get('indexed_group'):
+        markers = {f"{plan['indexed_group']}-execution-{i}": item['case_key']
+                   for i, item in enumerate(plan['execution'])}
+    return cases, {item['case_key'] for item in plan['install']}, blocked, markers
 
 
 def read_results(folder, cases, run_id, attempt):
@@ -113,7 +117,7 @@ def list_jobs(repo, run_id, attempt, token):
         page += 1
 
 
-def job_history(cases, artifacts, repo, run_id, attempt, token):
+def job_history(cases, artifacts, repo, run_id, attempt, token, markers):
     # A skipped job is not a new execution. A cancelled job without an
     # artifact IS a new execution and must never inherit an earlier pass.
     remaining = set(cases)
@@ -131,14 +135,17 @@ def job_history(cases, artifacts, repo, run_id, attempt, token):
                     raise ValueError('missing GitHub configuration')
                 for job in list_jobs(repo, run_id, number, token):
                     marker = MARKER.search(job.get('name') or '')
-                    if not marker or marker[1] not in remaining:
+                    if not marker:
+                        continue
+                    key = markers.get(marker[1], marker[1])
+                    if key not in remaining:
                         continue
                     if str(job.get('run_attempt', number)) != str(number) or str(job.get('run_id', run_id)) != run_id:
                         continue
                     if job.get('conclusion') == 'skipped':
-                        skipped.add(marker[1])
+                        skipped.add(key)
                     else:
-                        matches[marker[1]].append(job)
+                        matches[key].append(job)
                 required = expected | matches.keys()
                 if number == 1:
                     required.update(k for k in remaining - skipped if not artifacts[k])
@@ -223,7 +230,7 @@ def message_row(item, status, url, fields, issues):
 
 
 def merge(plan, results):
-    cases, installs, explicitly_blocked = read_plan(plan)
+    cases, installs, explicitly_blocked, markers = read_plan(plan)
     repo = os.getenv('GITHUB_REPOSITORY', '')
     run_id = os.getenv('GITHUB_RUN_ID', '')
     attempt = int(os.getenv('GITHUB_RUN_ATTEMPT', '1'))
@@ -237,7 +244,7 @@ def merge(plan, results):
         installs.add(preflight)
         artifacts[preflight][attempt].append({'result': FAILED})
     history = job_history(cases.keys() - explicitly_blocked, artifacts, repo, run_id, attempt,
-                          os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN'))
+                          os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN'), markers)
     categories = {item['category'] for key, item in cases.items() if key not in installs}
     messages = {category: [] for category in CATEGORIES}
     statuses = {}

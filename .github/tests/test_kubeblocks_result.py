@@ -98,6 +98,18 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(self.get.call_args.kwargs['params'], {'page': 2, 'per_page': 100})
         self.assertEqual(self.get.call_args.args[0], 'https://api.github.com/repos/apecloud/kubeblocks/actions/runs/123/attempts/1/jobs')
 
+    def test_plan_indices_survive_blocked_cases_and_reruns(self):
+        a, b = self.plan['execution'] = [case('one'), case('two')]
+        self.plan['blocked'] = [a['case_key']]
+        self.plan['indexed_group'] = 'g1'
+        os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+        self.artifact(b, attempt=1)
+        self.get.side_effect = [response([job(dict(name='other', case_key='g2-execution-1'), 99)]),
+                                response([job(dict(name='index 1', case_key='g1-execution-1'), 42)])]
+        community, _ = self.collect(failed=True)
+        self.assertIn('two|[PASSED]', community)
+        self.assertTrue(community.endswith(BASE + '42'))
+
     def test_pagination_by_link(self):
         item = case('redis')
         self.plan['execution'] = [item]

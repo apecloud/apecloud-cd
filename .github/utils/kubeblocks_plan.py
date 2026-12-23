@@ -60,29 +60,33 @@ def eligible(plan):
             except (RuntimeError, subprocess.CalledProcessError):
                 continue
         available[key] = record
-    ready, blocked = [], []
-    for item in plan['execution']:
+    # Keep original plan positions stable when a prerequisite blocks a case.
+    ready, blocked = {}, []
+    for index, item in enumerate(plan['execution']):
         key = item['resource_key']
         if item['requires_pre'] and key not in available:
-            blocked.append(item['case_key'])
+            blocked.append(index)
         else:
-            ready.append(dict(item, pre_record=available.get(key, {})))
-    # Job outputs are filtered by the runner. Keep arguments and pre-test
-    # records in an immutable artifact scoped to the producing attempt.
-    cases = {item['case_key']: item for item in ready}
-    require(len(cases) == len(ready), 'Duplicate eligible case key')
-    Path('eligible.json').write_text(json.dumps(cases))
-    output('execution', [dict(case_key=key, name=item['name'], attempt=E['GITHUB_RUN_ATTEMPT'])
-                         for key, item in cases.items()])
+            ready[index] = dict(item, pre_record=available.get(key, {}))
+    require(len({item['case_key'] for item in ready.values()}) == len(ready), 'Duplicate eligible case key')
+    Path('eligible.json').write_text(json.dumps(ready))
+    output('execution', list(ready))
     output('blocked', blocked)
     if blocked:
-        print('::warning::Blocked by missing pre-test data: ' + ', '.join(blocked))
+        print('::warning::Blocked by missing pre-test data: ' +
+              ', '.join(plan['execution'][i]['case_key'] for i in blocked))
 
 
 def load_case():
-    item = json.loads(Path('eligible.json').read_text()).get(E['CASE_KEY'])
-    require(item and item['case_key'] == E['CASE_KEY'] and item['name'] == E['TEST_NAME'],
+    group = E['GROUP_PREFIX']
+    index = E['CASE_KEY'].rsplit('-', 1)[-1]
+    item = json.loads(Path('eligible.json').read_text()).get(index)
+    require(item and index.isdigit() and E['CASE_KEY'] == f'{group}-execution-{index}'
+            and re.fullmatch(re.escape(group) + r'-[a-zA-Z0-9.-]+', item['case_key']),
             'Missing or mismatched eligible case')
+    emit('CASE_KEY', item['case_key'])
+    emit('TEST_NAME', item['name'])
+    emit('LOG_ID', f"{E['GITHUB_RUN_ID']}-{E['GITHUB_RUN_ATTEMPT']}-{item['case_key']}")
     for key, field in [('STAGE', 'stage'), ('KB_VERSION', 'version'), ('KB_PRE_VERSION', 'previous_version'),
                        ('TEST_TYPE', 'id'), ('TEST_ARGS', 'test_args'), ('RESOURCE_KEY', 'resource_key')]:
         emit(key, item[field])

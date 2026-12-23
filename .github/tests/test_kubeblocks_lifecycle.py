@@ -184,13 +184,12 @@ class Lifecycle(unittest.TestCase):
                 side_effect=[subprocess.CalledProcessError(1, 'kubectl'), ['pg']]):
             plan.eligible(data)
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
-        self.assertEqual(json.loads(output['blocked']), ['current-a', 'current-c'])
-        self.assertEqual(json.loads(output['execution']), [
-            dict(case_key='current-'+k, name=k, attempt='2') for k in 'bd'])
+        self.assertEqual(json.loads(output['blocked']), [0, 2])
+        self.assertEqual(json.loads(output['execution']), [1, 3])
         ready = json.loads(Path('eligible.json').read_text())
-        self.assertEqual(ready['current-b']['pre_record']['resources'], ['pg'])
-        self.assertEqual(ready['current-d']['pre_record'], {})
-        self.assertNotIn('current-a', ready)
+        self.assertEqual(ready['1']['pre_record']['resources'], ['pg'])
+        self.assertEqual(ready['3']['pre_record'], {})
+        self.assertNotIn('0', ready)
         self.assertEqual(output['suffix'], 'abc')
 
     def test_load_eligible_case(self):
@@ -200,13 +199,16 @@ class Lifecycle(unittest.TestCase):
                     previous_version='', resource_key='pg', requires_pre=False, test_args="--filter='a b'")
         plan.eligible(dict(execution=[item], pre=[]))
         self.assertNotIn('--filter', Path('out').read_text())
-        for mismatch in [dict(CASE_KEY='missing'), dict(TEST_NAME='other')]:
+        self.assertIn('execution=[0]', Path('out').read_text())
+        os.environ.update(CASE_KEY='g4-execution-0', TEST_NAME='index 0', GITHUB_RUN_ATTEMPT='3')
+        for mismatch in [dict(CASE_KEY='g4-execution-1'), dict(GROUP_PREFIX='g2')]:
             with patch.dict(os.environ, mismatch), self.assertRaisesRegex(RuntimeError, 'eligible case'):
                 plan.load_case()
         self.assertFalse(Path('env').exists())
         plan.load_case()
         env = dict(line.split('=', 1) for line in Path('env').read_text().splitlines())
-        self.assertEqual(env, dict(STAGE='current', KB_VERSION='v1.0.1', KB_PRE_VERSION='',
+        self.assertEqual(env, dict(CASE_KEY=key, TEST_NAME='postgresql', LOG_ID='42-3-'+key,
+                                   STAGE='current', KB_VERSION='v1.0.1', KB_PRE_VERSION='',
                                    TEST_TYPE='2', TEST_ARGS=item['test_args'], RESOURCE_KEY='pg',
                                    REQUIRES_PRE='false', PRE_RECORD='{}'))
 
