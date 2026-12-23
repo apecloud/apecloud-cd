@@ -10,7 +10,8 @@ import tarfile
 import time
 
 from kubeblocks_cluster import emit, require
-from kubeblocks_pod import redact
+from kubeblocks_pod import check_public_data, redact
+from kubeblocks_report import public_summary
 
 E = os.environ
 REPORT = 'test-result-report-output.log'
@@ -74,10 +75,13 @@ def collect():
     engine = re.search(r'-{5,}([^#(\n]+)\(', report)
     name = re.sub(r'[^a-zA-Z0-9_.-]', '_', engine[1].strip() if engine else E['TEST_NAME'])
     filename = name + 'Test_Report.log'
-    data = dict(run_id=E['GITHUB_RUN_ID'], suffix=suffix, name=E['TEST_NAME'], case_key=E['CASE_KEY'], run_attempt=int(E['GITHUB_RUN_ATTEMPT']),
-                result=status, report=report, log_file=filename, archive_status='skipped', archive_path='')
-    if Path('pre-data.json').exists():
-        data['pre_data'] = json.loads(Path('pre-data.json').read_text())
+    data = dict(run_id=E['GITHUB_RUN_ID'], case_key=E['CASE_KEY'], run_attempt=int(E['GITHUB_RUN_ATTEMPT']),
+                result=status, summary=public_summary(report), archive_status='skipped')
+    if E['STAGE'] == 'install-previous':
+        data['suffix'] = suffix
+    if E['STAGE'] == 'pre' and Path('pre-data.json').exists():
+        record = json.loads(Path('pre-data.json').read_text())
+        data['pre_data'] = {k: record[k] for k in ('origin', 'resources', 'namespace', 'suffix')}
     folder = Path('archive')
     folder.mkdir(exist_ok=True)
     if log:
@@ -95,7 +99,10 @@ def collect():
                     clean = Path(source.name + '.redacted')
                     clean.write_text(safe_read(source))
                     tar.add(clean, arcname=source.name)
-    Path('result.json').write_text(json.dumps(data))
+    payload = json.dumps(data)
+    check_public_data(payload)
+    Path('result.json').write_text(payload)
+    emit('artifact-ready', 'true', 'GITHUB_OUTPUT')
     return 0 if passed else 1
 
 
@@ -105,7 +112,7 @@ def upload():
     version = 'v' + E['KB_VERSION'].removeprefix('v')
     prefix = '/'.join(['oss://' + E['OSS_BUCKET'], 'reports/kubeblocks', version,
                        E['GITHUB_RUN_ID'], E['GITHUB_RUN_ATTEMPT'], E['CASE_KEY'], ''])
-    row.update(archive_status='failed', archive_path=prefix)
+    row['archive_status'] = 'failed'
     path.write_text(json.dumps(row))
     files = list(Path('archive').iterdir())
     if not files:

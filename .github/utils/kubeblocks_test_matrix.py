@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from kubeblocks_cluster import task_suffix
+from kubeblocks_pod import check_public_data
 
 CATALOG = Path(__file__).with_name('kubeblocks-test-cases.yaml')
 SLUG = r'[a-z0-9]+(?:-[a-z0-9]+)*'
@@ -56,6 +57,7 @@ def parse_args(text, fixed=False):
         check(value.strip() and not value.startswith('-'), f'{key}: missing value')
         check(re.fullmatch(r'[\w.,:/+=@% -]+', value) and not re.search(r'\s-', value),
               f'{key}: unsupported value format')
+        check_public_data(value)
         result[key] = value
     return result
 
@@ -359,6 +361,7 @@ def main():
         plan, report = build(load_catalog(), os.environ)
         data = json.dumps(plan, separators=(',', ':'))
         check(len(data.encode('utf-16-le')) <= 900000, 'Plan too large for GitHub outputs')
+        check_public_data(data)
         output.write_text(data + '\n', encoding='utf-8')
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
         error = str(exc) if isinstance(exc, (ValueError, OSError)) else 'Invalid catalog shape'

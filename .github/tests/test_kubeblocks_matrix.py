@@ -320,7 +320,8 @@ class MatrixTest(unittest.TestCase):
                                 ARGS='--test-ops="one two" -lc 1')['execution'][0]
             self.assertEqual(shlex.split(row['test_args']), ['--external-etcd', 'true', '--test-ops', 'one two', '--limit-cpu', '1'])
             self.assertEqual(row['argv'], shlex.split(row['test_args']))
-            for args in ['--type 2', '--service-version=18', '-ee true', '--version 1', '--replicas 3',
+            for args in ['--test-ops https://example.org/hook', '--test-ops password=example',
+                         '--type 2', '--service-version=18', '-ee true', '--version 1', '--replicas 3',
                          '--namespace other', '--foo 1', '--test-ops a -ops b', '--limit-cpu', '--limit-cpu=',
                          '--limit-cpu --limit-memory 2', '--test-ops "', '--test-ops ' + 'z'*257]:
                 with self.assertRaises(ValueError, msg=args):

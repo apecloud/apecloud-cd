@@ -130,7 +130,7 @@ on:
         required: false
         default: ''
 
-run-name: KB ${{ inputs.KB_VERSION }} / ${{ inputs.cluster-mode }} / ${{ inputs.group-prefix }}
+run-name: KB ${{ inputs.KB_VERSION }}/${{ inputs.cluster-mode }}/${{ inputs.group-prefix }} ${{ inputs.TEST_TYPE }}
 
 permissions:
   contents: read
@@ -223,6 +223,7 @@ jobs:
         with:
           name: kb-plan-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.group-prefix }}
           path: plan.json
+          retention-days: 1
           if-no-files-found: error
 
   provision:
@@ -385,6 +386,7 @@ jobs:
         with:
           name: kb-eligible-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.group-prefix }}
           path: eligible.json
+          retention-days: 1
           if-no-files-found: error
       - name: Remove runner credentials
         if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'

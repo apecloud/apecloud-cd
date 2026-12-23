@@ -12,36 +12,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
+from kubeblocks_report import BLOCKED, FAILED, PASSED, report_fields, result_fields
+
 
 CATEGORIES = ('community', 'enterprise')
-PASSED, FAILED, BLOCKED = '[PASSED]', '[FAILED]', '[BLOCKED]'
 MARKER = re.compile(r'\[kb:([^\[\]]+)\]\Z')
-
-
-def report_fields(report):
-    """Equivalent to utils.sh --type 36 for raw and hash-encoded reports."""
-    if not report:
-        return ['', '', '', '', '', '']
-    version = mode = operation = ''
-    counts = {PASSED: 0, FAILED: 0, '[SKIPPED]': 0}
-    for line in report.replace('##', '\n').replace('#', ' ').splitlines():
-        def value(field):
-            match = re.search(r'\b' + field + r'=([^;\s\]|]+)', line)
-            return match.group(1) if match else ''
-
-        if '[Create]' in line and not version:
-            version = re.sub(r'^\D+', '', value('ServiceVersion') or value('ClusterVersion'))
-            mode = value('Topology') or mode
-        for status in counts:
-            if status in line:
-                counts[status] += 1
-                break
-        if FAILED in line and not operation:
-            parts = line.split('|')
-            operation = parts[1].strip() if len(parts) > 1 else ''
-            if operation in ('[Failover]', '[NoFailover]', '[Backup]', '[Restore]'):
-                operation += value('HA') or value('BackupMethod')
-    return [version, mode, *map(str, counts.values()), operation]
 
 
 def read_plan(path):
@@ -208,6 +183,7 @@ def resolve(rows, history, blocked, repo, run_id):
     records = rows.get(number, [])
     record = records[0] if len(records) == 1 else {}
     status = record.get('result')
+    fields = result_fields(record)
     if not jobs and (status == BLOCKED or (not records and blocked)):
         return BLOCKED, '', report_fields(''), ['前置阻断'], False
     url = job_url(jobs[0], repo, run_id) if len(jobs) == 1 else ''
@@ -223,12 +199,12 @@ def resolve(rows, history, blocked, repo, run_id):
     elif len(records) > 1:
         status = FAILED
         issues.append('重复结果')
-    elif status not in (PASSED, FAILED, BLOCKED) or not isinstance(record.get('report', ''), str):
+    elif status not in (PASSED, FAILED, BLOCKED) or fields is None:
         status = FAILED
         issues.append('无效结果')
     elif status == BLOCKED:
         issues.append('前置阻断')
-    fields = report_fields(record.get('report') or '') if isinstance(record.get('report'), str) else report_fields('')
+    fields = fields or report_fields('')
     if fields[3] not in ('', '0'):
         status = FAILED
     for job in jobs:

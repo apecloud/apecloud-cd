@@ -37,6 +37,12 @@ def redact(text: str) -> str:
     return re.sub(r'-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\Z)', '***', text, flags=re.S)
 
 
+def check_public_data(text):
+    """Reject recognizable credentials and endpoints without echoing the input."""
+    if redact(text) != text or re.search(r'(?i)[a-z][a-z0-9+.-]*://|\bLTAI[A-Za-z0-9]{12,}|\bwebhook\s*[:=]', text):
+        raise ValueError('Possible credential or endpoint in public KubeBlocks artifact')
+
+
 def required(key):
     if not os.getenv(key):
         raise ValueError('Missing ' + key)

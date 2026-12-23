@@ -1,10 +1,15 @@
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'utils'))
+from kubeblocks_report import public_summary
 
 
 def load(name):
@@ -160,6 +165,19 @@ class ResultTest(unittest.TestCase):
                '[SKIPPED] | [Scale]\n[FAILED] | [Backup] | [BackupMethod=snapshot]\n[FAILED] | [Restore]')
         for data in (raw, raw.replace(' ', '#').replace('\n', '##')):
             self.assertEqual(merge.report_fields(data), ['8.0', 'cluster', '1', '2', '1', '[Backup]snapshot'])
+
+    def test_mixed_artifacts_preserve_notification_fields(self):
+        raw = ('[PASSED] | [Create] | [ServiceVersion=8.0;Topology=cluster]\n'
+               '[FAILED] | [Backup] | [BackupMethod=snapshot]\n[SKIPPED] | [Scale]')
+        a, b, c = self.plan['execution'] = [case('old'), case('new'), case('bad')]
+        self.artifact(a, report=raw)
+        self.artifact(b, summary=public_summary(raw))
+        self.artifact(c, summary={'failed': '0'})
+        self.get.return_value = response([job(a, 1), job(b, 2), job(c, 3)])
+        rows = self.collect(failed=True)[0].split('##')
+        for row in rows[:2]:
+            self.assertIn('|[FAILED]|8.0|cluster|1|1|1|[Backup]snapshot|', row)
+        self.assertIn('无效结果', rows[2])
 
     def test_partial_rerun_and_notification_only(self):
         os.environ['GITHUB_RUN_ATTEMPT'] = '3'

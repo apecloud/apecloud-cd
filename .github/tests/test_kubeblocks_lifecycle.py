@@ -350,8 +350,29 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(run.call_count, 3)
         row = json.loads(Path('result.json').read_text())
         self.assertEqual((row['result'], row['archive_status']), ('[PASSED]', 'failed'))
-        self.assertTrue(row['archive_path'].endswith('/v1.0.1/42/2/g4-current-postgresql-default/'))
-        self.assertNotIn('private', Path('archive', row['log_file']).read_text())
+        self.assertEqual(set(row), {'run_id', 'run_attempt', 'case_key', 'result', 'summary', 'archive_status'})
+        self.assertTrue(run.call_args.args[0][-1].endswith('/v1.0.1/42/2/g4-current-postgresql-default/postgresqlTest_Report.log'))
+        self.assertNotIn('private', Path('archive/postgresqlTest_Report.log').read_text())
+
+    def test_only_summary_published_on_failure(self):
+        Path('test.log').write_text('done')
+        Path(case.REPORT).write_text('[FAILED] | [Backup] | [BackupMethod=snapshot]\ninternal detail https://example.org')
+        self.assertEqual(case.collect(), 1)
+        payload = Path('result.json').read_text()
+        self.assertNotIn('internal detail', payload)
+        self.assertIn('internal detail', Path('archive', case.REPORT).read_text())
+        self.assertEqual(json.loads(payload)['summary']['operation'], '[Backup]snapshot')
+        self.assertIn('artifact-ready=true', Path('out').read_text())
+
+    def test_unsafe_pre_data_blocks_publication(self):
+        os.environ['STAGE'] = 'pre'
+        Path('test.log').write_text('done')
+        Path('pre-data.json').write_text(json.dumps(dict(origin='2', resources=['https://example.org'],
+                                                        namespace='pg', suffix='abc')))
+        with self.assertRaisesRegex(ValueError, 'Possible credential'):
+            case.collect()
+        self.assertFalse(Path('result.json').exists())
+        self.assertNotIn('artifact-ready=true', Path('out').read_text())
 
     def test_logged_failure(self):
         Path('test.log').write_text('[FAILED]')

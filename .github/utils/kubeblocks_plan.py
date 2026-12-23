@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from kubeblocks_cluster import emit, require, verify_data, stopped, owner
+from kubeblocks_pod import check_public_data
 
 E = os.environ
 
@@ -75,7 +76,9 @@ def eligible(plan):
         else:
             ready[index] = dict(item, pre_record=available.get(key, {}))
     require(len({item['case_key'] for item in ready.values()}) == len(ready), 'Duplicate eligible case key')
-    Path('eligible.json').write_text(json.dumps(ready))
+    payload = json.dumps(ready)
+    check_public_data(payload)
+    Path('eligible.json').write_text(payload)
     # Keep names in the artifact. Actions can suppress an entire job output on a secret match.
     output('execution', list(ready))
     output('blocked', blocked)

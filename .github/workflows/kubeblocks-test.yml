@@ -354,8 +354,9 @@ jobs:
         if: always() && steps.guard.outcome == 'success' && (fromJSON(inputs.test).attempt == '' || steps.load.outcome == 'success') && !contains(env.TEST_ARGS, 'ape-local') && !contains(env.TEST_ARGS, 'only-kubectl')
         run: python3 .github/utils/kubeblocks_case.py upload
       - uses: actions/upload-artifact@v4
-        if: always() && steps.guard.outcome == 'success' && (fromJSON(inputs.test).attempt == '' || steps.load.outcome == 'success')
+        if: always() && steps.result.outputs.artifact-ready == 'true'
         with:
           name: kb-result-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.CASE_KEY }}
           path: result.json
+          retention-days: 1
           if-no-files-found: error
