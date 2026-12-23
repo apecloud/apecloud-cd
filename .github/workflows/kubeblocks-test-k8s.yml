@@ -499,7 +499,7 @@ jobs:
     needs: [prepare, preflight, previous, target, engines, report, service, service-report]
     if: >-
       always() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
-      needs.preflight.result == 'success' && (needs.previous.result != 'skipped' || needs.target.result != 'skipped')
+      needs.prepare.result == 'success' && needs.preflight.result != 'skipped'
     runs-on: ubuntu-latest
     env:
       CONFIG_REF: ${{ needs.prepare.outputs.sha }}

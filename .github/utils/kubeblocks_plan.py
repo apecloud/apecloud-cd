@@ -85,10 +85,16 @@ def validate():
             require(not re.match(r'v?0\.[5-9]\.', E[key]), 'Legacy versions require the Terraform runner')
         require(re.fullmatch('cluster-[1-4]', E['EXISTING_CLUSTER_ID']), 'Invalid existing-cluster-id')
         if E['DRY_RUN'] != 'true':
-            ref = 'apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@'
-            require(E['GITHUB_REPOSITORY'] == 'apecloud/kubeblocks' and E['ENTRY_VERSION'] == '2'
-                    and E['GITHUB_WORKFLOW_REF'] in [ref + r for r in E['TRUSTED_REFS'].split() if r.startswith('refs/')],
-                    'Use the approved KubeBlocks v2 workflow with the slot lock')
+            if E['GITHUB_REPOSITORY'] == 'apecloud/apecloud-cd':
+                require(E.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+                        and E['GITHUB_WORKFLOW_REF'] ==
+                        'apecloud/apecloud-cd/.github/workflows/kubeblocks-test-k8s.yml@refs/heads/main',
+                        'Run the KubeBlocks E2E workflow manually from apecloud-cd main')
+            else:
+                ref = 'apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@'
+                require(E['GITHUB_REPOSITORY'] == 'apecloud/kubeblocks' and E['ENTRY_VERSION'] == '2'
+                        and E['GITHUB_WORKFLOW_REF'] in [ref + r for r in E['TRUSTED_REFS'].split() if r.startswith('refs/')],
+                        'Use the approved KubeBlocks v2 workflow with the slot lock')
             require(re.fullmatch('[0-9a-f]{40}', E['CONFIG_REF'])
                     and (not E.get('APPROVED_CD_SHA') or E['CONFIG_REF'] == E['APPROVED_CD_SHA']),
                     'Pin APECD_REF to a full commit SHA matching any configured approval')

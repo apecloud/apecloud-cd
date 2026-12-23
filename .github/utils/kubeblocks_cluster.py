@@ -11,6 +11,7 @@ import sys
 
 E = os.environ
 OWNER = ('configmap', 'kb-e2e-owner', '-n', 'kube-system')
+LOCK = ('configmap', 'kb-e2e-slot-lock', '-n', 'kube-system')
 PREFIX = 'e2e.kubeblocks.io/'
 
 
@@ -90,6 +91,42 @@ def generation():
     return {'run': E['GITHUB_RUN_ID'], 'origin': E['ORIGIN_ATTEMPT'], 'group': E['GROUP_PREFIX']}
 
 
+def holder():
+    return dict(generation(), repository=E['GITHUB_REPOSITORY'], attempt=E['GITHUB_RUN_ATTEMPT'])
+
+
+def slot_holder():
+    raw = kube('get', *LOCK, '--ignore-not-found', '-o', 'json')
+    return json.loads(raw)['data'] if raw else None
+
+
+def acquire_slot():
+    # Atomic create serializes both repositories. Parallel cases in a partial
+    # rerun may race to acquire the same attempt's lock.
+    expected = holder()
+    current = slot_holder()
+    if current is None:
+        try:
+            create('ConfigMap', LOCK[1], {}, 'kube-system', data=expected)
+            return
+        except subprocess.CalledProcessError:
+            current = slot_holder()
+            if current is None:
+                raise
+    require(current == expected, f'Cluster busy. Check kube-system/{LOCK[1]} before retrying. Holder: {current}')
+
+
+def finish():
+    # Preflight may have failed before acquiring the slot, or lost a race.
+    if slot_holder() != holder():
+        return
+    try:
+        sweep()
+    finally:
+        require(slot_holder() == holder(), 'Refusing to release a foreign cluster lock')
+        kube('delete', *LOCK)
+
+
 def owner(version):
     expected = dict(generation(), version=version.removeprefix('v'))
     require(get(*OWNER)['data'] == expected and release() == expected['version'],
@@ -127,10 +164,14 @@ def check_stage():
     stage = E['STAGE']
     if stage in ('install', 'install-previous', 'install-current', 'upgrade'):
         require(E['ORIGIN_ATTEMPT'] == E['GITHUB_RUN_ATTEMPT'], 'Installation requires a full rerun')
-        if stage == 'upgrade':
-            stopped()
-            owner(E['SOURCE_VERSION'])
+    if E['ORIGIN_ATTEMPT'] != E['GITHUB_RUN_ATTEMPT']:
+        acquire_slot()
     else:
+        require(slot_holder() == holder(), 'Cluster lock lost. Start a full run')
+    if stage == 'upgrade':
+        stopped()
+        owner(E['SOURCE_VERSION'])
+    elif stage not in ('install', 'install-previous', 'install-current'):
         owner(E['KB_VERSION'])
 
 
@@ -249,6 +290,7 @@ def sweep(stale=False):
 
 def reset():
     require(E['ORIGIN_ATTEMPT'] == E['GITHUB_RUN_ATTEMPT'], 'Only a full run may reset a slot')
+    acquire_slot()
     kube('delete', *OWNER, '--ignore-not-found')
     identity()
     subprocess.run(['bash', '.github/utils/kubeblocks_destroy.sh'], check=True)
@@ -259,4 +301,4 @@ if __name__ == '__main__':
     os.umask(0o077)
     identity()
     {'identity': lambda: None, 'reset': reset, 'provision': provision, 'mark': mark,
-     'record': record_data, 'cleanup': cleanup, 'finish': sweep, 'stopped': stopped}[sys.argv[1]]()
+     'record': record_data, 'cleanup': cleanup, 'finish': finish, 'stopped': stopped}[sys.argv[1]]()

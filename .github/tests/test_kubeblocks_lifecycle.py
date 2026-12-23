@@ -58,6 +58,49 @@ class Lifecycle(unittest.TestCase):
         with patch.dict(os.environ, DRY_RUN='true', ENTRY_VERSION=''):
             plan.validate()
 
+    def test_manual_cd_entry(self):
+        ref = 'apecloud/apecloud-cd/.github/workflows/kubeblocks-test-k8s.yml@refs/heads/main'
+        with patch.dict(os.environ, GITHUB_REPOSITORY='apecloud/apecloud-cd', GITHUB_EVENT_NAME='workflow_dispatch',
+                        GITHUB_WORKFLOW_REF=ref, ENTRY_VERSION=''):
+            for group in ('single', 'g4'):
+                with patch.dict(os.environ, GROUP_PREFIX=group):
+                    plan.validate()
+            for invalid in [dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_WORKFLOW_REF=ref + '-other'),
+                            dict(GITHUB_WORKFLOW_REF=ref.replace('kubeblocks-test-k8s', 'other')),
+                            dict(APPROVED_CD_SHA='b' * 40)]:
+                with patch.dict(os.environ, invalid), self.assertRaises(RuntimeError):
+                    plan.validate()
+
+    def test_slot_busy_blocks_reset_and_finish(self):
+        foreign = dict(cluster.holder(), repository='apecloud/apecloud-cd')
+        with patch.object(cluster, 'slot_holder', return_value=foreign), patch.object(cluster, 'kube') as kube, \
+                patch.object(cluster, 'sweep') as sweep:
+            with self.assertRaisesRegex(RuntimeError, 'Cluster busy'):
+                cluster.reset()
+            cluster.finish()
+            sweep.assert_not_called()
+            kube.assert_not_called()
+
+    def test_slot_acquire_and_release(self):
+        with patch.object(cluster, 'slot_holder', return_value=None), patch.object(cluster, 'create') as create:
+            cluster.acquire_slot()
+            create.assert_called_once_with('ConfigMap', cluster.LOCK[1], {}, 'kube-system', data=cluster.holder())
+        with patch.object(cluster, 'slot_holder', return_value=cluster.holder()), patch.object(cluster, 'kube') as kube, \
+                patch.object(cluster, 'sweep', side_effect=RuntimeError('cleanup failed')):
+            with self.assertRaisesRegex(RuntimeError, 'cleanup failed'):
+                cluster.finish()
+            kube.assert_called_once_with('delete', *cluster.LOCK)
+
+    def test_slot_create_race(self):
+        for winner in (cluster.holder(), dict(cluster.holder(), run='43')):
+            with patch.object(cluster, 'slot_holder', side_effect=[None, winner]), patch.object(
+                    cluster, 'create', side_effect=subprocess.CalledProcessError(1, 'kubectl')):
+                if winner == cluster.holder():
+                    cluster.acquire_slot()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'Cluster busy'):
+                        cluster.acquire_slot()
+
     def test_cd_pin_with_optional_approval(self):
         with patch.dict(os.environ, APPROVED_CD_SHA=''):
             plan.validate()
