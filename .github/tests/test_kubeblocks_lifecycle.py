@@ -173,7 +173,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_pre_gate(self):
         pre = [dict(case_key='pre-'+k, resource_key=k) for k in 'abc']
-        execution = [dict(case_key='current-'+k, resource_key=k, requires_pre=k != 'd') for k in 'abcd']
+        execution = [dict(case_key='current-'+k, name=k, resource_key=k, requires_pre=k != 'd') for k in 'abcd']
         data = dict(install=[dict(case_key='install')], pre=pre, execution=execution)
         for key in ['install', 'pre-a', 'pre-b', 'pre-c']:
             folder = Path('results', key)
@@ -185,8 +185,30 @@ class Lifecycle(unittest.TestCase):
             plan.eligible(data)
         output = dict(line.split('=', 1) for line in Path('out').read_text().splitlines())
         self.assertEqual(json.loads(output['blocked']), ['current-a', 'current-c'])
-        self.assertEqual([i['resource_key'] for i in json.loads(output['execution'])], ['b', 'd'])
+        self.assertEqual(json.loads(output['execution']), [
+            dict(case_key='current-'+k, name=k, attempt='2') for k in 'bd'])
+        ready = json.loads(Path('eligible.json').read_text())
+        self.assertEqual(ready['current-b']['pre_record']['resources'], ['pg'])
+        self.assertEqual(ready['current-d']['pre_record'], {})
+        self.assertNotIn('current-a', ready)
         self.assertEqual(output['suffix'], 'abc')
+
+    def test_load_eligible_case(self):
+        os.environ.update(GITHUB_ENV='env', KB_PRE_VERSION='')
+        key = os.environ['CASE_KEY']
+        item = dict(case_key=key, name='postgresql', id='2', stage='current', version='v1.0.1',
+                    previous_version='', resource_key='pg', requires_pre=False, test_args="--filter='a b'")
+        plan.eligible(dict(execution=[item], pre=[]))
+        self.assertNotIn('--filter', Path('out').read_text())
+        for mismatch in [dict(CASE_KEY='missing'), dict(TEST_NAME='other')]:
+            with patch.dict(os.environ, mismatch), self.assertRaisesRegex(RuntimeError, 'eligible case'):
+                plan.load_case()
+        self.assertFalse(Path('env').exists())
+        plan.load_case()
+        env = dict(line.split('=', 1) for line in Path('env').read_text().splitlines())
+        self.assertEqual(env, dict(STAGE='current', KB_VERSION='v1.0.1', KB_PRE_VERSION='',
+                                   TEST_TYPE='2', TEST_ARGS=item['test_args'], RESOURCE_KEY='pg',
+                                   REQUIRES_PRE='false', PRE_RECORD='{}'))
 
     def test_archive_failure_preserves_result(self):
         Path('test.log').write_text('[PASSED]\npassword=private\n')

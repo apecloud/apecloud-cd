@@ -67,10 +67,27 @@ def eligible(plan):
             blocked.append(item['case_key'])
         else:
             ready.append(dict(item, pre_record=available.get(key, {})))
-    output('execution', ready)
+    # Job outputs are filtered by the runner. Keep arguments and pre-test
+    # records in an immutable artifact scoped to the producing attempt.
+    cases = {item['case_key']: item for item in ready}
+    require(len(cases) == len(ready), 'Duplicate eligible case key')
+    Path('eligible.json').write_text(json.dumps(cases))
+    output('execution', [dict(case_key=key, name=item['name'], attempt=E['GITHUB_RUN_ATTEMPT'])
+                         for key, item in cases.items()])
     output('blocked', blocked)
     if blocked:
         print('::warning::Blocked by missing pre-test data: ' + ', '.join(blocked))
+
+
+def load_case():
+    item = json.loads(Path('eligible.json').read_text()).get(E['CASE_KEY'])
+    require(item and item['case_key'] == E['CASE_KEY'] and item['name'] == E['TEST_NAME'],
+            'Missing or mismatched eligible case')
+    for key, field in [('STAGE', 'stage'), ('KB_VERSION', 'version'), ('KB_PRE_VERSION', 'previous_version'),
+                       ('TEST_TYPE', 'id'), ('TEST_ARGS', 'test_args'), ('RESOURCE_KEY', 'resource_key')]:
+        emit(key, item[field])
+    emit('REQUIRES_PRE', json.dumps(item['requires_pre']))
+    emit('PRE_RECORD', json.dumps(item['pre_record']))
 
 
 def validate():
@@ -101,7 +118,9 @@ def validate():
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'validate':
+    if sys.argv[1] == 'load-case':
+        load_case()
+    elif sys.argv[1] == 'validate':
         validate()
     else:
         {'prepare': prepare, 'eligible': eligible}[sys.argv[1]](json.loads(Path('plan.json').read_text()))

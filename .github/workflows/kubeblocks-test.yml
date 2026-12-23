@@ -105,21 +105,33 @@ jobs:
           TRUSTED_REFS: ${{ vars.E2E_ENTRY_REFS || 'refs/heads/main' }}
         run: |
           set -euo pipefail
-          [[ $CASE_KEY =~ ^(single|g[1-5])-[a-zA-Z0-9.-]+$ && $CONFIG_REF =~ ^[0-9a-f]{40}$ ]]
+          [[ $CASE_KEY =~ ^(single|g[1-5])-[a-zA-Z0-9.-]+$ && $CONFIG_REF =~ ^[0-9a-f]{40}$ ]] || exit 1
           if [[ $CLUSTER_MODE == existing ]]; then
-            [[ $EXISTING_CLUSTER_ID =~ ^cluster-[1-4]$ ]]
-            [[ -z "$APPROVED" || $CONFIG_REF == "$APPROVED" ]]
-            [[ $GITHUB_REPOSITORY == apecloud/kubeblocks ]]
-            [[ $GITHUB_WORKFLOW_REF == "apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@$GITHUB_REF" ]]
-            [[ " $TRUSTED_REFS " == *" $GITHUB_REF "* ]]
+            [[ $EXISTING_CLUSTER_ID =~ ^cluster-[1-4]$ ]] || exit 1
+            [[ -z "$APPROVED" || $CONFIG_REF == "$APPROVED" ]] || exit 1
+            if [[ $GITHUB_REPOSITORY == apecloud/apecloud-cd ]]; then
+              [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
+              [[ $GITHUB_WORKFLOW_REF == apecloud/apecloud-cd/.github/workflows/kubeblocks-test-k8s.yml@refs/heads/main ]] || exit 1
+            else
+              [[ $GITHUB_REPOSITORY == apecloud/kubeblocks ]] || exit 1
+              [[ $GITHUB_WORKFLOW_REF == "apecloud/kubeblocks/.github/workflows/e2e-kubeblocks.yml@$GITHUB_REF" ]] || exit 1
+              [[ " $TRUSTED_REFS " == *" $GITHUB_REF "* ]] || exit 1
+            fi
           else
-            [[ $CLUSTER_MODE == terraform ]]
+            [[ $CLUSTER_MODE == terraform ]] || exit 1
           fi
       - uses: actions/checkout@v4
         with:
           repository: apecloud/apecloud-cd
           ref: ${{ env.CONFIG_REF }}
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: fromJSON(inputs.test).attempt != ''
+        with:
+          name: kb-eligible-${{ github.run_id }}-${{ fromJSON(inputs.test).attempt }}-${{ inputs.group-prefix }}
+      - name: Load eligible case before accessing cluster credentials
+        if: fromJSON(inputs.test).attempt != ''
+        run: python3 .github/utils/kubeblocks_plan.py load-case
       - uses: actions/checkout@v4
         with:
           repository: apecloud/testinfra

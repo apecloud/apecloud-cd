@@ -372,6 +372,12 @@ jobs:
             python3 .github/utils/kubeblocks_cluster.py identity
           fi
           python3 .github/utils/kubeblocks_plan.py eligible
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.execution != '[]'
+        with:
+          name: kb-eligible-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.group-prefix }}
+          path: eligible.json
+          if-no-files-found: error
       - name: Remove runner credentials
         if: always() && !inputs.dry-run && inputs.cluster-mode == 'existing'
         run: |
@@ -492,6 +498,11 @@ jobs:
       - name: Enterprise results
         if: always() && !inputs.dry-run && steps.merge.outcome == 'success'
         run: python3 .github/utils/send_mesage.py --send-type kbcli --result-file enterprise.txt --url "$WEBHOOK" --title "$TITLE Enterprise"
+      - name: Check execution matrix delivery
+        if: always() && env.SERVICE_REPORT != 'true' && needs.eligible.result == 'success' && needs.eligible.outputs.execution == ''
+        run: |
+          echo '::error::Missing eligible.execution job output. Check eligible logs for a skipped output. Installation and engine tests could not start.'
+          exit 1
       - name: Require complete results and exact links
         if: always() && !inputs.dry-run
         run: test '${{ steps.merge.outputs.failed }}' = false && test '${{ steps.merge.outputs.link_failed }}' = false || exit 1
