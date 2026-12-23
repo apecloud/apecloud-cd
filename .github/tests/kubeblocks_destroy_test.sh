@@ -3,10 +3,29 @@
 set -euo pipefail
 script=$(dirname "$0")/../utils/kubeblocks_destroy.sh
 
-kbcli() { echo "kbcli $*" >&2; }
+kbcli() {
+  if [[ $scenario == kbcli-denied ]]; then return 126; fi
+  echo "kbcli $*" >&2
+}
 sleep() { :; }
 helm() {
   echo "helm $*" >&5
+  if [[ $1 == version ]]; then
+    case $scenario in
+      helm4) echo v4.3.3 ;;
+      *) echo v3.18.6 ;;
+    esac
+    return 0
+  fi
+  if [[ $1 == list ]]; then
+    if [[ $scenario == helm4 && " $* " == *' --all '* ]]; then
+      echo 'Error: unknown flag: --all' >&2
+      return 1
+    elif [[ $scenario != helm4 && " $* " != *' --all '* ]]; then
+      echo 'Helm 3 must include all release states' >&2
+      return 1
+    fi
+  fi
   if [[ $1 == list && $* == *kb-addon-* && $scenario == addon-* && $released == false ]]; then
     echo 'kb-addon-demo default'
   elif [[ $1 == uninstall ]]; then
@@ -65,14 +84,18 @@ check() (
   scenario=$1
   local output status=0 released=false
   # Three Backup reads find the object: initial inventory, delete, then patch.
+  export WAIT_SECONDS=15
   # shellcheck disable=SC1090
-  output=$(WAIT_SECONDS=15 source "$script" 4<<<$'one\ntwo\nthree' 5>&1 2>&1) || status=$?
-  if [[ $status != "$2" || $output != *"$3"* || $output == *"$4"* || $output != *'delete pods -A -l app=kbcli-e2e-test'* ]]; then
+  source "$script"
+  output=$(main 4<<<$'one\ntwo\nthree' 5>&1 2>&1) || status=$?
+  if [[ $status != "$2" || $output != *"$3"* || $output == *"$4"* || ( $scenario != kbcli-denied && $output != *'delete pods -A -l app=kbcli-e2e-test'* ) ]]; then
     printf 'FAIL %s (exit %s)\n%s\n' "$scenario" "$status" "$output" >&2
     exit 1
   fi
   echo "PASS $scenario"
 )
+check kbcli-denied 1 'kbcli cannot execute' 'delete pods'
+check helm4 0 '==> done' 'unknown flag: --all'
 check fresh 0 '==> done' 'mock API failure'
 check fresh 0 $'no kbcli E2E Pods remain\n==> 1. delete backups' 'mock API failure'
 check pod-timeout 1 'other old-test Running' 'get backup'

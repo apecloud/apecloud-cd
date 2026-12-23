@@ -130,6 +130,25 @@ class ResultTest(unittest.TestCase):
         self.assertIn('缺失结果 timed_out', rows[2])
         self.assertTrue(rows[2].endswith(BASE + '33'))
 
+    def test_failed_preflight_links_to_its_group_and_blocks_install(self):
+        os.environ['FAILED_PREFLIGHT_KEY'] = 'single-preflight'
+        install = case('install-kubeblocks', 'install')
+        self.plan.update(install=[install], execution=[case('mogdb'), case('yashandb')])
+        self.get.return_value = response([
+            dict(name=f'caller / preflight [kb:{group}-preflight]', id=n,
+                 html_url=BASE + str(n), conclusion='failure')
+            for n, group in enumerate(('other', 'single'), 1)])
+        text, _ = self.collect(failed=True)
+        self.assertIn('install-kubeblocks|[BLOCKED]', text)
+        self.assertEqual(text.count('前置阻断'), 3)
+        self.assertNotIn('缺失结果', text)
+        self.post.return_value.json.return_value = {'code': 0}
+        self.post.return_value.status_code = 200
+        sender.send_kbcli_file('url', 'community.txt', 'preflight')
+        card = json.loads(json.loads(self.post.call_args.kwargs['data'])['card'])
+        self.assertEqual(card['elements'][1]['columns'][0]['elements'][0]['content'],
+                         f"<a href='{BASE}2'>preflight</a>")
+
     def test_blocked_and_never_started(self):
         pre = case('a', 'pre')
         a, b, c = [case(name) for name in 'abc']
@@ -177,7 +196,26 @@ class ResultTest(unittest.TestCase):
         self.post.return_value.json.return_value = {'code': 0}
         sender.send_kbcli_file('url', 'community.txt', 'broken')
         card = json.loads(json.loads(self.post.call_args.kwargs['data'])['card'])
-        self.assertEqual(card['elements'][1]['columns'][0]['elements'][0]['content'], 'a（日志链接异常）')
+        self.assertEqual(card['elements'][1]['columns'][0]['elements'][0]['content'],
+                         f"<a href='{BASE.removesuffix('/job/')}'>a（日志链接异常）</a>")
+
+    def test_run_fallback_preserves_job_links_and_blocked_rows(self):
+        data = f'one|[FAILED]||||||failure|{BASE}7##two|[FAILED]||||||未启动|##three|[BLOCKED]||||||前置阻断|'
+        self.post.return_value.status_code = 200
+        self.post.return_value.json.return_value = {'code': 0}
+        with patch.object(sender, 'FEISHU_TARGET_BYTES', 1):
+            sender.send_kbcli_message('url', data, 'matrix', matrix=True)
+        cards = [json.loads(json.loads(c.kwargs['data'])['card']) for c in self.post.call_args_list]
+        run = BASE.removesuffix('/job/')
+        for card in cards:
+            self.assertIn(run, card['elements'][0]['columns'][0]['elements'][0]['content'])
+        labels = [c['elements'][1]['columns'][0]['elements'][0]['content'] for c in cards]
+        self.assertEqual(labels, [f"<a href='{BASE}7'>one</a>", f"<a href='{run}'>two</a>", 'three'])
+        with patch.dict(os.environ, GITHUB_RUN_ID=''):
+            sender.send_kbcli_message('url', 'a|[FAILED]||||||日志链接异常|', 'matrix', matrix=True)
+        card = json.loads(json.loads(self.post.call_args.kwargs['data'])['card'])
+        self.assertNotIn('href=', str(card))
+        self.assertIn('a（日志链接异常）', str(card))
 
     def test_unconfirmed_attempt_never_reuses_old_success(self):
         os.environ['GITHUB_RUN_ATTEMPT'] = '2'

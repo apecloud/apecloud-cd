@@ -228,6 +228,14 @@ def merge(plan, results):
     run_id = os.getenv('GITHUB_RUN_ID', '')
     attempt = int(os.getenv('GITHUB_RUN_ATTEMPT', '1'))
     artifacts, failed = read_results(results, cases, run_id, attempt)
+    preflight = os.getenv('FAILED_PREFLIGHT_KEY')
+    if preflight:
+        # Preflight has no result artifact. Its workflow conclusion is authoritative
+        # for this attempt, even if older attempts produced installation results.
+        explicitly_blocked.update(cases)
+        cases = {preflight: {'name': 'preflight', 'stage': 'preflight'}, **cases}
+        installs.add(preflight)
+        artifacts[preflight][attempt].append({'result': FAILED})
     history = job_history(cases.keys() - explicitly_blocked, artifacts, repo, run_id, attempt,
                           os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN'))
     categories = {item['category'] for key, item in cases.items() if key not in installs}

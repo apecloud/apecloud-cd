@@ -25,19 +25,28 @@ need() {
 }
 
 ensure_kbcli() {
-  export PATH="/usr/local/bin:/opt/homebrew/bin:${PATH}"
-  if command -v kbcli >/dev/null 2>&1; then
-    log "kbcli present: $(command -v kbcli)"
-    return 0
+  local bin
+  if ! command -v kbcli >/dev/null 2>&1; then
+    log "install kbcli ${KBCLI_VERSION}"
+    bin=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kbcli.XXXXXXXX") || return 1
+    export PATH="${bin}:${PATH}"
+    curl -fsSL "$KBCLI_INSTALL_URL" | CLI_INSTALL_DIR="$bin" USE_SUDO=false bash -s -- "$KBCLI_VERSION" || return 1
+    chmod u+x "$bin/kbcli" || return 1
+    hash -r
   fi
-
-  log "install kbcli ${KBCLI_VERSION}"
-  curl -fsSL "$KBCLI_INSTALL_URL" | bash -s "$KBCLI_VERSION" || return 1
-  hash -r
-  command -v kbcli >/dev/null 2>&1 || {
-    echo "missing kbcli after install" >&2
+  kbcli --help >/dev/null || {
+    echo "kbcli cannot execute, aborting cleanup" >&2
     return 1
   }
+}
+
+# Helm 4 lists every status by default and removed the Helm 3 --all flag.
+list_releases() {
+  case "$helm_version" in
+    v3.*) helm list -A --all --filter "$1" --no-headers ;;
+    v4.*) helm list -A --filter "$1" --no-headers ;;
+    *) return 1 ;;
+  esac
 }
 
 # Keep kubectl warnings out of the object list. A missing CRD is expected
@@ -280,7 +289,7 @@ delete_addon_resources() {
 ensure_addons_cleared() {
   local output
 
-  output=$(helm list -A --all --filter '^kb-addon-' --no-headers 2>&1) || {
+  output=$(list_releases '^kb-addon-' 2>&1) || {
     printf '%s\n' "$output" >&2
     return 1
   }
@@ -294,7 +303,7 @@ ensure_addons_cleared() {
   # helm.sh/resource-policy=keep and therefore survived helm uninstall.
   delete_addon_resources || return 1
 
-  output=$(helm list -A --all --filter '^kb-addon-' --no-headers 2>&1) || {
+  output=$(list_releases '^kb-addon-' 2>&1) || {
     printf '%s\n' "$output" >&2
     return 1
   }
@@ -310,7 +319,7 @@ uninstall_kubeblocks() {
   local output
   local namespace
 
-  output=$(helm list -A --all --filter '^kubeblocks$' --no-headers 2>&1) || {
+  output=$(list_releases '^kubeblocks$' 2>&1) || {
     printf '%s\n' "$output" >&2
     return 1
   }
@@ -336,7 +345,7 @@ uninstall_kubeblocks() {
     --timeout=10m0s \
     --wait=true || return 1
 
-  output=$(helm list -A --all --filter '^kubeblocks$' --no-headers 2>&1) || {
+  output=$(list_releases '^kubeblocks$' 2>&1) || {
     printf '%s\n' "$output" >&2
     return 1
   }
@@ -356,7 +365,7 @@ disable_addons() {
   local addons
   local addon_cr
 
-  output=$(helm list -A --all --filter '^kb-addon-' --no-headers 2>&1) || {
+  output=$(list_releases '^kb-addon-' 2>&1) || {
     printf '%s\n' "$output" >&2
     return 1
   }
@@ -389,9 +398,15 @@ disable_addons() {
 }
 
 main() {
+  local helm_version
   need kubectl
   need helm
   need curl
+  helm_version=$(helm version --template '{{.Version}}') || exit 1
+  case "$helm_version" in
+    v3.*|v4.*) log "Helm $helm_version" ;;
+    *) echo "Unsupported Helm version: $helm_version" >&2; exit 1 ;;
+  esac
   ensure_kbcli || exit 1
 
   log "context $(kubectl config current-context)"
@@ -420,4 +435,6 @@ main() {
   log "done"
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi

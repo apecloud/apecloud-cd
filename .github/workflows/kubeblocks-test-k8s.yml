@@ -240,7 +240,11 @@ jobs:
     secrets: inherit
 
   preflight:
+    name: preflight [kb:${{ inputs.group-prefix }}-preflight]
     needs: [prepare, provision]
+    outputs:
+      server_version: ${{ steps.metadata.outputs.server_version }}
+      node_arch: ${{ steps.metadata.outputs.node_arch }}
     if: ${{ !inputs.dry-run && needs.prepare.outputs.active == 'true' }}
     runs-on: ubuntu-latest
     env:
@@ -276,6 +280,13 @@ jobs:
           aws-secret: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           google: ${{ secrets.GOOGLE_CREDENTIALS }}
           azure: ${{ secrets[inputs.CLOUD_PROVIDER == 'aks-cn' && 'AZURE_CREDENTIALS_CN' || 'AZURE_CREDENTIALS'] }}
+      - name: Read cluster details for Feishu titles
+        id: metadata
+        if: inputs.cluster-mode == 'existing'
+        run: |
+          version=$(kubectl --request-timeout=10s version -o json | jq -r '.serverVersion.gitVersion | capture("^v(?<version>[0-9]+\\.[0-9]+)").version') || version=''
+          arch=$(kubectl --request-timeout=10s get nodes -o json | jq -r '[.items[].status.nodeInfo.architecture | select(test("^[a-z0-9_]+$"))] | unique | join("+")') || arch=''
+          printf 'server_version=%s\nnode_arch=%s\n' "$version" "$arch" >> "$GITHUB_OUTPUT"
       - id: capacity
         if: inputs.cluster-mode == 'existing'
         env:
@@ -425,14 +436,33 @@ jobs:
     secrets: inherit
 
   report:
-    needs: [prepare, previous, eligible, target, engines]
+    needs: [prepare, preflight, previous, eligible, target, engines]
     if: always() && !inputs.dry-run && needs.prepare.result == 'success' && needs.prepare.outputs.active == 'true'
     runs-on: ubuntu-latest
     env:
+      FAILED_PREFLIGHT_KEY: ${{ needs.preflight.result == 'failure' && format('{0}-preflight', inputs.group-prefix) || '' }}
       CONFIG_REF: ${{ needs.prepare.outputs.sha }}
       WEBHOOK: ${{ vars.TEST_BOT_WEBHOOK }}
-      TITLE: KB ${{ inputs.KB_PRE_VERSION }} ${{ inputs.KB_VERSION }} / ${{ inputs.group-prefix }} / ${{ inputs.cluster-mode == 'existing' && inputs.existing-cluster-id || inputs.CLOUD_PROVIDER }}
     steps: &report-steps
+      - name: Build Feishu title
+        id: title
+        env:
+          KB_VERSION: ${{ needs.prepare.outputs.kb_version }}
+          KB_PRE_VERSION: ${{ needs.prepare.outputs.kb_pre_version }}
+          SERVER_VERSION: ${{ needs.preflight.outputs.server_version }}
+          NODE_ARCH: ${{ needs.preflight.outputs.node_arch }}
+          SERVICE_TITLE: ${{ env.SERVICE_REPORT == 'true' || inputs.test-stage == 'service' }}
+        run: |
+          target="$CLOUD_PROVIDER:$CLUSTER_VERSION:$INSTANCE_TYPE"
+          if [[ $CLUSTER_MODE == existing ]]; then
+            target="$EXISTING_CLUSTER_ID:${SERVER_VERSION:-unknown}:${NODE_ARCH:-unknown}"
+          fi
+          test_name='KubeBlocks Test'
+          if [[ $SERVICE_TITLE == true ]]; then
+            test_name='KubeBlocks Service Version Test'
+          fi
+          timestamp=$(TZ=Asia/Shanghai date +%Y-%m-%d-%T)
+          echo "TITLE=[${KB_PRE_VERSION:+$KB_PRE_VERSION → }$KB_VERSION] $test_name on $target [$timestamp]" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: apecloud/apecloud-cd
@@ -483,7 +513,7 @@ jobs:
     secrets: inherit
 
   service-report:
-    needs: [prepare, eligible, service]
+    needs: [prepare, preflight, eligible, service]
     if: >-
       always() && !inputs.dry-run && inputs.cluster-mode == 'existing' &&
       (needs.service.result == 'success' || needs.service.result == 'failure' || needs.service.result == 'cancelled')
@@ -492,7 +522,6 @@ jobs:
       CONFIG_REF: ${{ needs.prepare.outputs.sha }}
       WEBHOOK: ${{ vars.TEST_BOT_WEBHOOK }}
       SERVICE_REPORT: 'true'
-      TITLE: KB ${{ needs.prepare.outputs.kb_version }} / ${{ inputs.group-prefix }} / ${{ inputs.existing-cluster-id }} / service versions
     steps: *report-steps
 
   finish:

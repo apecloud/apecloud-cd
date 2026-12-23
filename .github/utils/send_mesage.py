@@ -1530,8 +1530,19 @@ def _send_kbcli_pages(url, title, header, rows):
         _post_feishu_body(url, _serialize_feishu_card(page_title, [header, *page]))
 
 
+def _github_run_url():
+    server = os.getenv('GITHUB_SERVER_URL', 'https://github.com').rstrip('/')
+    repo = os.getenv('GITHUB_REPOSITORY', '')
+    run_id = os.getenv('GITHUB_RUN_ID', '')
+    if (re.fullmatch(r'https?://[\w.:-]+', server) and
+            re.fullmatch(r'[\w.-]+/[\w.-]+', repo) and run_id.isdigit()):
+        return f'{server}/{repo}/actions/runs/{run_id}'
+    return ''
+
+
 def send_kbcli_message(url_v, result_v, title_v, matrix=False):
     print("send message")
+    run_url = _github_run_url() if matrix else ''
     json_results = []
     json_ret = {
         "tag": "column_set",
@@ -1546,7 +1557,7 @@ def send_kbcli_message(url_v, result_v, title_v, matrix=False):
                 "elements": [
                     {
                         "tag": "markdown",
-                        "content": "**Type**",
+                        "content": f"**Type**\n<a href='{run_url}'>查看运行</a>" if run_url else "**Type**",
                         "text_align": "center"
                     }
                 ]
@@ -1621,9 +1632,12 @@ def send_kbcli_message(url_v, result_v, title_v, matrix=False):
                 label = ret[0]
                 if re.fullmatch(r"https?://[^\s'\"<>]+", ret[8]):
                     label = "<a href='" + ret[8] + "'>" + label + "</a>"
-                elif '日志链接异常' in ret[7]:
-                    label += '（日志链接异常）'
-                    ret[7] = ret[7].replace('日志链接异常', '').strip()
+                else:
+                    if '日志链接异常' in ret[7]:
+                        label += '（日志链接异常）'
+                        ret[7] = ret[7].replace('日志链接异常', '').strip()
+                    if run_url and ret[1] != '[BLOCKED]':
+                        label = f"<a href='{run_url}'>{label}</a>"
 
                 if ret[4] == "":
                     result_status = "<font color='" + summary_color + "'>" + ret[1] + "</font>"

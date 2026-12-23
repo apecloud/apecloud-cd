@@ -205,6 +205,48 @@ class MatrixTest(unittest.TestCase):
                         self.assertEqual(effective, readonly)
                         self.assertNotIn('secrets', spec)
 
+    def test_feishu_cluster_metadata(self):
+        workflow = ROOT / 'workflows/kubeblocks-test-k8s.yml'
+        steps = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs.preflight.steps', str(workflow)]))
+        script = next(s['run'] for s in steps if s.get('id') == 'metadata')
+        nodes = [{'status': {'nodeInfo': {'architecture': arch}}} for arch in ('arm64', 'amd64', 'amd64')]
+        mock = '''kubectl() {
+          case "$2" in
+            version) echo '{"serverVersion":{"gitVersion":"v1.37.1-eks-123"}}' ;;
+            get) echo "$NODES" ;;
+          esac
+        }'''
+        for command, expected in [(mock, 'server_version=1.37\nnode_arch=amd64+arm64\n'),
+                                  ('kubectl() { return 1; }', 'server_version=\nnode_arch=\n')]:
+            with tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'outputs'
+                env = dict(os.environ, GITHUB_OUTPUT=str(output), NODES=json.dumps({'items': nodes}))
+                subprocess.run(['bash', '-eo', 'pipefail', '-c', command + '\n' + script], env=env, check=True)
+                self.assertEqual(output.read_text(), expected)
+
+    def test_feishu_titles(self):
+        workflow = ROOT / 'workflows/kubeblocks-test-k8s.yml'
+        jobs = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs', str(workflow)]))
+        for report, mode, previous, service, expected in [
+            ('report', 'terraform', '', '', '[v1] KubeBlocks Test on eks:1.37:amd64'),
+            ('report', 'existing', 'v0', '', '[v0 → v1] KubeBlocks Test on cluster-2:1.36:arm64'),
+            ('report', 'terraform', '', 'true', '[v1] KubeBlocks Service Version Test on eks:1.37:amd64'),
+            ('service-report', 'existing', '', 'true', '[v1] KubeBlocks Service Version Test on cluster-2:1.36:arm64'),
+            ('report', 'existing', '', '', '[v1] KubeBlocks Test on cluster-2:unknown:unknown'),
+        ]:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                self.assertIn('preflight', jobs[report]['needs'])
+                step = next(s for s in jobs[report]['steps'] if s.get('id') == 'title')
+                output = Path(tmp) / 'env'
+                env = dict(os.environ, GITHUB_ENV=str(output), KB_VERSION='v1', KB_PRE_VERSION=previous,
+                           CLUSTER_MODE=mode, CLOUD_PROVIDER='eks', CLUSTER_VERSION='1.37', INSTANCE_TYPE='amd64',
+                           EXISTING_CLUSTER_ID='cluster-2', SERVICE_TITLE=service,
+                           SERVER_VERSION='1.36' if 'unknown' not in expected else '',
+                           NODE_ARCH='arm64' if 'unknown' not in expected else '')
+                subprocess.run(['bash', '-e', '-c', step['run']], env=env, check=True)
+                self.assertRegex(output.read_text().strip(), '^TITLE=' + re.escape(expected) +
+                                 r' \[\d{4}-\d\d-\d\d-\d\d:\d\d:\d\d\]$')
+
     def test_service_workflow_order(self):
         workflow = ROOT / 'workflows/kubeblocks-test-k8s.yml'
         jobs = json.loads(subprocess.check_output(['yq', '-o=json', '.jobs', str(workflow)]))
