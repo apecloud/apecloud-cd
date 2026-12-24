@@ -254,51 +254,61 @@ get_kbcli_branch() {
 }
 
 cover_space() {
-    CONTENT_TMP=$(echo "$CONTENT" | tr '[:upper:]' '[:lower:]')
+    CONTENT_TMP=$(printf '%s' "$CONTENT" | tr '[:upper:]' '[:lower:]')
     CONTENT=${CONTENT// /${R_SPACE}}
 }
 
-release_message() {
-    if [[ "$VERSION" == "apecloud/wesql-server:"* ]]; then
-        VERSION_TAG="$VERSION"
-        VERSION_TAG="${VERSION_TAG#*:}"
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Release:","content":[[{"tag":"text","text":"yes master, release "},{"tag":"a","text":"['$VERSION']","href":"https://hub.docker.com/r/apecloud/wesql-server/tags/?name='$VERSION_TAG'"},{"tag":"text","text":" is on its way..."}]]}}}}'
-    else
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Release:","content":[[{"tag":"text","text":"yes master, release "},{"tag":"a","text":"['$VERSION']","href":"https://github.com/'$GITHUB_REPO'/releases/tag/'$VERSION'"},{"tag":"text","text":" is on its way..."}]]}}}}'
-    fi
+# Build the post with JSON values, keeping user text separate from the template.
+post_message() {
+    local title="$1" row="$2" payload
+    payload=$(jq -cn --arg title "$title" --argjson row "$row" \
+        '{msg_type:"post", content:{post:{zh_cn:{title:$title, content:[$row]}}}}')
+    curl --globoff -H "Content-Type: application/json" -X POST --data-raw "$payload" -- "$BOT_WEBHOOK"
+}
 
+release_message() {
+    local url row
+    if [[ "$VERSION" == "apecloud/wesql-server:"* ]]; then
+        url="https://hub.docker.com/r/apecloud/wesql-server/tags/?name=${VERSION#*:}"
+    else
+        url="https://github.com/$GITHUB_REPO/releases/tag/$VERSION"
+    fi
+    row=$(jq -cn --arg version "[$VERSION]" --arg url "$url" '
+        [{tag:"text", text:"yes master, release "}, {tag:"a", text:$version, href:$url},
+         {tag:"text", text:" is on its way..."}]')
+    post_message 'Release:' "$row"
+}
+
+post_text() {
+    local row
+    row=$(jq -cn --arg content "$CONTENT" '[{tag:"text", text:$content}]')
+    post_message "$1" "$row"
+}
+
+post_error() {
+    local row
+    row=$(jq -cn --arg author "$PR_AUTHOR" --arg content "$CONTENT" --arg url "$RUN_URL" \
+        --arg pr "${2:-}" --arg link "https://github.com/$GITHUB_REPO/pull/$PR_NUMBER" '
+        [if $pr != "" then {tag:"a", text:$pr, href:$link} else empty end,
+         if $author != "" then {tag:"text", text:(" Author:" + $author + " ")} else empty end,
+         {tag:"a", text:$content, href:$url}]')
+    post_message "$1" "$row"
 }
 
 send_message() {
     if [[ "$CONTENT_TMP" == *"success"* ]]; then
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Success:","content":[[{"tag":"text","text":"'$CONTENT'"}]]}}}}'
-    elif [[ -n "${PR_AUTHOR}" ]]; then
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Error:","content":[[{"tag":"text","text":" Author:'${PR_AUTHOR}' "},{"tag":"a","text":"'$CONTENT'","href":"'$RUN_URL'"}]]}}}}'
+        post_text 'Success:'
     else
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Error:","content":[[{"tag":"a","text":"'$CONTENT'","href":"'$RUN_URL'"}]]}}}}'
+        post_error 'Error:'
     fi
 }
 
 send_message_without_link() {
-    curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-        -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Release Branch Created:","content":[[{"tag":"text","text":"'$CONTENT'"}]]}}}}'
+    post_text 'Release Branch Created:'
 }
 
 send_cherry_pick_message() {
-    PR_NUMBER_TMP="#${PR_NUMBER}"
-    PR_URL="https://github.com/${GITHUB_REPO}/pull/${PR_NUMBER}"
-    if [[ -n "${PR_AUTHOR}" ]]; then
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Cherry Pick '${PR_NUMBER_TMP}' Error:","content":[[{"tag":"a","text":"['${PR_NUMBER_TMP}']","href":"'$PR_URL'"},{"tag":"text","text":" Author:'${PR_AUTHOR}' "},{"tag":"a","text":"'$CONTENT'","href":"'$RUN_URL'"}]]}}}}'
-    else
-        curl -H "Content-Type: application/json" -X POST $BOT_WEBHOOK \
-            -d '{"msg_type":"post","content":{"post":{"zh_cn":{"title":"Cherry Pick '${PR_NUMBER_TMP}' Error:","content":[[{"tag":"a","text":"['${PR_NUMBER_TMP}']","href":"'$PR_URL'"},{"tag":"a","text":"'$CONTENT'","href":"'$RUN_URL'"}]]}}}}'
-    fi
+    post_error "Cherry Pick #$PR_NUMBER Error:" "[#$PR_NUMBER]"
 }
 
 trigger_release() {
@@ -411,7 +421,7 @@ main() {
     local BOT_WEBHOOK=""
     local RELEASE_VERSION=""
     local RUN_URL=""
-    local R_SPACE='\u00a0'
+    local R_SPACE=$'\302\240'
     local CUR_VERSION=""
     local PR_NUMBER=""
     local PR_AUTHOR=""

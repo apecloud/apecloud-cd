@@ -9,140 +9,70 @@ on:
         required: false
         default: ''
 
-env:
-  GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+permissions:
+  contents: read
 
 jobs:
   label:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
+      github.event.issue.pull_request &&
+      (github.event.comment.body == '/nopick' || startsWith(github.event.comment.body, '/pick'))
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout apecloud-cd Code
-        uses: actions/checkout@v4
-        with:
-          repository: apecloud/apecloud-cd
-          path: apecloud-cd
-
-      - name: set pick label
+      # Keep bot-generated label events for downstream pull_request_target checks.
+      - name: Set pick labels
+        shell: bash
         env:
+          GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
           PR_NUMBER: ${{ github.event.issue.number }}
-          COMMENT_BODYS: ${{ github.event.comment.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
           EXTRA_LABEL: ${{ inputs.EXTRA_LABEL }}
+          DEFAULT_BRANCHES: ${{ vars.CHERRY_PICK_BRANCH }}
         run: |
-          
-          if [[ "${COMMENT_BODYS}" == *"Auto Cherry-pick Instructions"* ]]; then
-              echo "Auto Cherry-pick Instructions"
-              exit 0
-          fi
-          
-          echo "COMMENT_BODYS:${COMMENT_BODYS}"
-          ADD_LABEL_NAME=""
-          REMOVE_LABEL_NAME=""
-          
-          case "${COMMENT_BODYS}" in
-              /nopick)
-                  ADD_LABEL_NAME="nopick"
-                  PR_LABELS=$(gh pr view ${PR_NUMBER} --repo ${{ github.repository }} --json labels | jq -r '.labels[].name')
-                  for pr_label in $(echo "${PR_LABELS}"); do
-                      if [[ "${pr_label}" == "pick" || "${pr_label}" == "pick-"* || ( -n "${EXTRA_LABEL}" && "${pr_label}" == "chart-release-"*) ]]; then
-                          if [[ -z "${REMOVE_LABEL_NAME}" ]]; then
-                              REMOVE_LABEL_NAME=${pr_label}
-                          else
-                              REMOVE_LABEL_NAME="${REMOVE_LABEL_NAME},${pr_label}"
-                          fi
-                      fi
-                  done
-              ;;
-              /pick*)
-                  if [[ "${COMMENT_BODYS}" == *"-"*"/"* || "${COMMENT_BODYS}" == *"."*"/"*  ]]; then
-                      COMMENT_BODYS=$(echo "${COMMENT_BODYS}" | sed 's/\// /g')
-                  elif [[ "${COMMENT_BODYS}" == *"-"*"|"* || "${COMMENT_BODYS}" == *"."*"|"* ]]; then
-                      COMMENT_BODYS=$(echo "${COMMENT_BODYS}" | sed 's/|/ /g')
-                  elif [[ "${COMMENT_BODYS}" == *"-"*","* || "${COMMENT_BODYS}" == *"."*","* ]]; then
-                      COMMENT_BODYS=$(echo "${COMMENT_BODYS}" | sed 's/,/ /g')
-                  fi
-                  
-                  if [[ ("${COMMENT_BODYS}" == "/pick" || "${COMMENT_BODYS}" != *"release-"*) && -n "${{ vars.CHERRY_PICK_BRANCH }}" ]]; then
-                      COMMENT_BODYS="${{ vars.CHERRY_PICK_BRANCH }}"
-                  fi
-          
-                  for comment_body in $(echo "${COMMENT_BODYS}") ; do
-                      echo "comment_body:$comment_body"
-                      if [[ "${comment_body}" == "pick" ]]; then
-                          continue
-                      fi
-          
-                      if [[ "${comment_body}" == "release-"* ]]; then
-                          label_name_tmp="pick-${comment_body/release-/}"
-                          if [[ -n "${EXTRA_LABEL}" && "${EXTRA_LABEL}" == "chart-release" ]]; then
-                              label_name_tmp="${label_name_tmp},chart-${comment_body}"
-                          fi
-                      elif [[ "${comment_body}" == "pick-"* || "${comment_body}" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
-                          label_name_tmp="${comment_body}"
-                          if [[ -n "${EXTRA_LABEL}" && "${EXTRA_LABEL}" == "chart-release" ]]; then
-                              label_name_tmp="${label_name_tmp},chart-release-${comment_body/pick-/}"
-                          fi
-                      fi
-          
-                      if [[ -n "${label_name_tmp}" ]]; then
-                          if [[ -z "${ADD_LABEL_NAME}" ]]; then
-                            ADD_LABEL_NAME=${label_name_tmp}
-                          else
-                            ADD_LABEL_NAME="${ADD_LABEL_NAME},${label_name_tmp}"
-                          fi
-                      fi
-                  done
-          
-                  PR_LABELS=$(gh pr view ${PR_NUMBER} --repo ${{ github.repository }} --json labels | jq -r '.labels[].name')
-                  for pr_label in $(echo "${PR_LABELS}"); do
-                      if [[ "${pr_label}" == "nopick" || "${pr_label}" == "pick" ]]; then
-                          if [[ -z "${REMOVE_LABEL_NAME}" ]]; then
-                              REMOVE_LABEL_NAME=${pr_label}
-                          else
-                              REMOVE_LABEL_NAME="${REMOVE_LABEL_NAME},${pr_label}"
-                          fi
-                      fi
-                  done
-              ;;
-              *)
-                  echo "No match found."
-                  exit 1
-              ;;
-          esac
-          echo "REMOVE_LABEL_NAME:${REMOVE_LABEL_NAME}"
-          if [[ -n "${REMOVE_LABEL_NAME}" ]]; then
-              bash ${{ github.workspace }}/apecloud-cd/.github/utils/utils.sh \
-                  --type 33 \
-                  --github-repo "${{ github.repository }}" \
-                  --github-token "${{ env.GH_TOKEN }}" \
-                  --pr-number "${PR_NUMBER}" \
-                  --label-name "${REMOVE_LABEL_NAME}" \
-                  --label-ops "REMOVE"
-          
-              check_remove_label=0
-              for i in $(seq 1 60); do
-                  sleep 1
-                  PR_LABELS=$(gh pr view ${PR_NUMBER} --repo ${{ github.repository }} --json labels | jq -r '.labels[].name')
-                  for pr_label in $(echo "${PR_LABELS}"); do
-                      for remove_label in $(echo "${REMOVE_LABEL_NAME} | sed 's/,/ /g'"); do
-                          if [[ "${remove_label}" == "${pr_label}" ]]; then
-                              check_remove_label=1
-                              break
-                          fi
-                      done
-                  done
-                  echo "checking remove label: ${PR_LABELS}"
-                  if [[ ${check_remove_label} -eq 0 ]]; then
-                      echo "remove label ${PR_LABELS} successfully"
-                      break
-                  fi
+          set -euo pipefail
+          suffix='[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*'
+          target_pattern="((release|pick)-${suffix}|[0-9]+[.][0-9]+)"
+          pick="^/pick([[:blank:]]+${target_pattern}([[:blank:],|/]+${target_pattern})*)?$"
+          add=()
+          case "$COMMENT_BODY" in
+            /nopick) add+=(nopick) ;;
+            /pick*)
+              [[ "$COMMENT_BODY" =~ $pick ]] || exit 0
+              branches=${COMMENT_BODY#/pick}
+              # Preserve the caller's default when no release branch is specified.
+              if [[ "$branches" != *release-* && -n "$DEFAULT_BRANCHES" ]]; then
+                branches=$DEFAULT_BRANCHES
+              fi
+              IFS=$' \t\r,|/' read -r -a targets <<< "${branches//$'\n'/ }"
+              for target in "${targets[@]}"; do
+                case "$target" in
+                  '') continue ;;
+                  release-*) label="pick-${target#release-}" ;;
+                  *) label=$target ;;
+                esac
+                [[ "$label" =~ ^(pick-[[:alnum:]_.-]+|[0-9]+\.[0-9]+)$ ]] || exit 0
+                add+=("$label")
+                if [[ "$EXTRA_LABEL" == chart-release ]]; then
+                  add+=("chart-release-${label#pick-}")
+                fi
               done
-          
-          fi
-          echo "ADD_LABEL_NAME:${ADD_LABEL_NAME}"
-          bash ${{ github.workspace }}/apecloud-cd/.github/utils/utils.sh \
-              --type 33 \
-              --github-repo "${{ github.repository }}" \
-              --github-token "${{ env.GH_TOKEN }}" \
-              --pr-number "${PR_NUMBER}" \
-              --label-name "${ADD_LABEL_NAME}" \
-              --label-ops "ADD"
+              ((${#add[@]})) || exit 0
+              ;;
+            *) exit 0 ;;
+          esac
+
+          labels=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')
+          args=()
+          for label in "${add[@]}"; do
+            args+=(--add-label "$label")
+          done
+          while IFS= read -r label; do
+            if [[ "$COMMENT_BODY" == /nopick ]]; then
+              [[ "$label" == pick || "$label" == pick-* || ( -n "$EXTRA_LABEL" && "$label" == chart-release-* ) ]] || continue
+            else
+              [[ "$label" == nopick || "$label" == pick ]] || continue
+            fi
+            [[ "$label" != *,* ]] && args+=(--remove-label "$label")
+          done <<< "$labels"
+          gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" "${args[@]}"
