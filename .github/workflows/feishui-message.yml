@@ -49,13 +49,7 @@ on:
         required: false
         default: ""
 
-env:
-  RELEASE_BOT_WEBHOOK: ${{ secrets.RELEASE_BOT_WEBHOOK }}
-  PACKAGE_BOT_WEBHOOK: ${{ secrets.PACKAGE_BOT_WEBHOOK }}
-  GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-
 permissions:
-  id-token: write
   contents: read
 
 jobs:
@@ -68,61 +62,48 @@ jobs:
           repository: apecloud/apecloud-cd
           path: apecloud-cd
           ref: ${{ inputs.APECD_REF }}
+          persist-credentials: false
 
-      - name: send message
+      - name: Send message
+        shell: bash
+        env:
+          WAIT_TIME: ${{ inputs.WAIT_TIME }}
+          TYPE: ${{ inputs.TYPE }}
+          CONTENT: ${{ inputs.CONTENT }}
+          VERSION: ${{ inputs.VERSION }}
+          PR_NUMBER: ${{ inputs.PR_NUMBER }}
+          PR_AUTHOR: ${{ inputs.PR_AUTHOR }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          BOT_TYPE: ${{ inputs.BOT_TYPE }}
+          CUSTOM_WEBHOOK: ${{ inputs.BOT_WEBHOOK }}
+          RELEASE_WEBHOOK: ${{ secrets.RELEASE_BOT_WEBHOOK }}
+          PACKAGE_WEBHOOK: ${{ secrets.PACKAGE_BOT_WEBHOOK }}
+          GH_TOKEN: ${{ inputs.TYPE == '5' && secrets.PERSONAL_ACCESS_TOKEN || '' }}
         run: |
-          sleep ${{ inputs.WAIT_TIME }}
+          sleep "$WAIT_TIME"
           CI_JOB_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          if [[ "${{ inputs.TYPE }}" == "5" ]]; then
-            CI_JOB_URL=$(bash ${{ github.workspace }}/apecloud-cd/.github/utils/utils.sh \
+          if [[ "$TYPE" == 5 ]]; then
+            job_url=$(bash apecloud-cd/.github/utils/utils.sh \
               --type 44 \
-              --github-repo "${{ github.repository }}" \
-              --github-token "${{ env.GH_TOKEN }}" \
+              --github-repo "$GITHUB_REPOSITORY" \
+              --github-token "$GH_TOKEN" \
               --run-id "$GITHUB_RUN_ID" \
               --test-result "cherry-pick")
+            CI_JOB_URL=${job_url:-$CI_JOB_URL}
+            PR_AUTHOR=${PR_AUTHOR:-$ISSUE_AUTHOR}
           fi
-          
-          cmd="bash apecloud-cd/.github/utils/webhook_utils.sh --type ${{ inputs.TYPE }} \
-              --github-repo ${{ github.repository }} \
-              --run-url ${CI_JOB_URL} "
-          
-          if [[ "${{ inputs.BOT_TYPE }}" == "package" ]]; then
-              if [[ -n "${{ env.PACKAGE_BOT_WEBHOOK }}" ]]; then
-                  cmd="${cmd} --bot-webhook '${{ env.PACKAGE_BOT_WEBHOOK }}' "
-              fi
-          elif [[ "${{ inputs.BOT_TYPE }}" == "specify" ]]; then
-              if [[ -n "${{ inputs.BOT_WEBHOOK }}" ]]; then
-                  cmd="${cmd} --bot-webhook '${{ inputs.BOT_WEBHOOK }}' "
-              fi
-          else
-              if [[ -n "${{ env.RELEASE_BOT_WEBHOOK }}" ]]; then
-                  cmd="${cmd} --bot-webhook '${{ env.RELEASE_BOT_WEBHOOK }}' "
-              fi
-          fi
-          
-          if [[ -n "${{ inputs.CONTENT }}" ]]; then
-              cmd="${cmd} --content '${{ inputs.CONTENT }}' "
-          fi
-          
-          if [[ -n "${{ inputs.VERSION }}" ]]; then
-              cmd="${cmd} --version '${{ inputs.VERSION }}' "
-          fi
-          
-          if [[ -n "${{ inputs.PR_NUMBER }}" ]]; then
-              cmd="${cmd} --pr-number '${{ inputs.PR_NUMBER }}' "
-          fi
-          
-          if [[ "${{ inputs.TYPE }}" == "5" ]]; then
-              if [[ -n "${{ inputs.PR_AUTHOR }}" ]]; then
-                  cmd="${cmd} --pr-author '${{ inputs.PR_AUTHOR }}' "
-              else
-                  cmd="${cmd} --pr-author '${{ github.event.issue.user.login }}' "
-              fi
-          else
-              if [[ -n "${{ inputs.PR_AUTHOR }}" ]]; then
-                  cmd="${cmd} --pr-author '${{ inputs.PR_AUTHOR }}' "
-              fi
-          fi
-          
+
+          case "$BOT_TYPE" in
+            package) webhook=$PACKAGE_WEBHOOK ;;
+            specify) webhook=$CUSTOM_WEBHOOK ;;
+            *) webhook=$RELEASE_WEBHOOK ;;
+          esac
+          args=(--type "$TYPE" --github-repo "$GITHUB_REPOSITORY" --run-url "$CI_JOB_URL")
+          [[ -z "$webhook" ]] || args+=(--bot-webhook "$webhook")
+          [[ -z "$CONTENT" ]] || args+=(--content "$CONTENT")
+          [[ -z "$VERSION" ]] || args+=(--version "$VERSION")
+          [[ -z "$PR_NUMBER" ]] || args+=(--pr-number "$PR_NUMBER")
+          [[ -z "$PR_AUTHOR" ]] || args+=(--pr-author "$PR_AUTHOR")
+
           echo "Sending message"
-          eval "$cmd"
+          bash apecloud-cd/.github/utils/webhook_utils.sh "${args[@]}"
