@@ -158,13 +158,12 @@ jobs:
 
       - name: run e2e clear cluster
         run: |
-          run_file_log="run_e2e_clear_result.log"
-          touch ${run_file_log} 
-          
-          for env_vars in $(echo "${E2E_ENV_VARS}" | sed 's/|/ /g'); do
-              eval_cmd="export $env_vars"
-              echo "$eval_cmd"
-              eval "$eval_cmd"
+          set -o pipefail
+          run_file_log="$(mktemp "$RUNNER_TEMP/run_e2e_clear_result.XXXXXX")"
+
+          IFS='|' read -ra env_vars <<< "$E2E_ENV_VARS"
+          for assignment in "${env_vars[@]}"; do
+              export "$assignment"
           done
           echo "export KB_CLOUD_TEST_ORG=${{ inputs.cloud_org_name }}"
           export KB_CLOUD_TEST_ORG=${{ inputs.cloud_org_name }}
@@ -185,13 +184,15 @@ jobs:
           wget -O "$clear_script" "https://${OSS_BUCKET_2}.${OSS_ENDPOINT}/tools/scripts/test_cloud_e2e_clear.sh"
           bash "$clear_script" \
               --release-version "${{ inputs.cloud_version }}" \
-              --env "${DELETE_ENV_NAME}" | tee -a ${run_file_log}
-          
-          CLOUD_E2E_CLEAR_POD_NAME="$(cat ${run_file_log} | (grep '\[CLOUD-E2E-CLEAR-POD-NAME\]' || true) )"
-          if [[ -n "${CLOUD_E2E_CLEAR_POD_NAME}" && "$CLOUD_E2E_CLEAR_POD_NAME" == "[CLOUD-E2E-CLEAR-POD-NAME]"* ]]; then
-              CLOUD_E2E_CLEAR_POD_NAME=${CLOUD_E2E_CLEAR_POD_NAME#*"[CLOUD-E2E-CLEAR-POD-NAME]"}      
+              --env "${DELETE_ENV_NAME}" | tee "$run_file_log"
+
+          pod_name="$(sed -n 's/^\[CLOUD-E2E-CLEAR-POD-NAME\]//p' "$run_file_log" | tail -n 1)"
+          pod_name="${pod_name%$'\r'}"
+          if [[ ! "$pod_name" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]]; then
+              echo "::error::Missing or invalid [CLOUD-E2E-CLEAR-POD-NAME] in clear script output"
+              exit 1
           fi
-          echo CLOUD_E2E_CLEAR_POD_NAME="$CLOUD_E2E_CLEAR_POD_NAME" >> $GITHUB_ENV
+          printf 'CLOUD_E2E_CLEAR_POD_NAME=%s\n' "$pod_name" >> "$GITHUB_ENV"
 
       - name: Waiting for Cloud E2E Clear Pod to be Completed
         continue-on-error: true
